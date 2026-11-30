@@ -47,6 +47,8 @@ export async function createIndexes(db: Db): Promise<void> {
     // One cached row per YouTube channel, discarded 24h after it was fetched.
     db.collection("channel_cache").createIndexes([
       { key: { channelId: 1 }, name: "channelId_unique", unique: true },
+      // Lets a repeat lookup by @handle hit the cache without calling YouTube.
+      { key: { handles: 1 }, name: "handles_lookup" },
       { key: { fetchedAt: 1 }, name: "fetchedAt_ttl", expireAfterSeconds: DAY_SECONDS },
     ]),
     // Rate-limit counters expire at the time stored in `expiresAt`.
