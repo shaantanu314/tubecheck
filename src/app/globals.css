@@ -1,24 +1,86 @@
 @import "tailwindcss";
 
+/* Tube Check palette. Light = default, dark follows prefers-color-scheme.
+   Brand: indigo primary + teal accent (deliberately not YouTube red). */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f6f7ff;
+  --foreground: #14142b;
+  --surface: #ffffff;
+  --surface-muted: #eceeff;
+  --border: #d6d9f2;
+  --muted: #4a5073;
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-foreground: #ffffff;
+  --primary-soft: #e0e2ff;
+  --link: #4338ca;
+  --accent: #0d9488;
+  --accent-soft: #d5f5f0;
+  --accent-text: #0f766e;
+  --risk-low: #15803d;
+  --risk-low-soft: #dcfce7;
+  --risk-medium: #92400e;
+  --risk-medium-soft: #fef3c7;
+  --risk-high: #be123c;
+  --risk-high-soft: #ffe4e9;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0b0b1a;
+    --foreground: #ececff;
+    --surface: #14142b;
+    --surface-muted: #1c1c3a;
+    --border: #2d2d55;
+    --muted: #a5aad0;
+    --primary: #4f46e5;
+    --primary-hover: #5a52ea;
+    --primary-foreground: #ffffff;
+    --primary-soft: #26265a;
+    --link: #a5b4fc;
+    --accent: #2dd4bf;
+    --accent-soft: #0f2d33;
+    --accent-text: #5eead4;
+    --risk-low: #4ade80;
+    --risk-low-soft: #0f2e1b;
+    --risk-medium: #fbbf24;
+    --risk-medium-soft: #33270b;
+    --risk-high: #fb7185;
+    --risk-high-soft: #3a1220;
+  }
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border: var(--border);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-link: var(--link);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-text: var(--accent-text);
+  --color-risk-low: var(--risk-low);
+  --color-risk-low-soft: var(--risk-low-soft);
+  --color-risk-medium: var(--risk-medium);
+  --color-risk-medium-soft: var(--risk-medium-soft);
+  --color-risk-high: var(--risk-high);
+  --color-risk-high-soft: var(--risk-high-soft);
 }
 
 body {
-  background: var(--background);
+  background-color: var(--background);
+  /* soft brand glows behind the page, fixed so they don't tile on long pages */
+  background-image:
+    radial-gradient(60rem 30rem at 15% -10%, color-mix(in srgb, var(--primary) 16%, transparent), transparent 70%),
+    radial-gradient(50rem 28rem at 95% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 70%);
+  background-repeat: no-repeat;
+  background-attachment: fixed;
   color: var(--foreground);
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
