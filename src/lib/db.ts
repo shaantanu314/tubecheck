@@ -1,0 +1,72 @@
+import { MongoClient, type Db } from "mongodb";
+
+/**
+ * The ONLY place that creates the MongoDB client. Server code only — never import
+ * this from a "use client" file. Nothing here connects at import or build time.
+ */
+
+const DAY_SECONDS = 24 * 60 * 60;
+
+type Cache = {
+  client?: Promise<MongoClient>;
+  indexes: Map<string, Promise<void>>;
+};
+
+// Keep the cache on globalThis so dev hot-reloads don't open a new pool each time.
+const g = globalThis as typeof globalThis & { __tubecheckMongo?: Cache };
+const cache: Cache = (g.__tubecheckMongo ??= { indexes: new Map() });
+
+export function getClient(): Promise<MongoClient> {
+  if (!cache.client) {
+    const uri = process.env.MONGODB_URI;
+    if (!uri) {
+      return Promise.reject(new Error("MONGODB_URI is not set"));
+    }
+    const pending = new MongoClient(uri).connect();
+    cache.client = pending;
+    // Don't cache a failed connection attempt.
+    pending.catch(() => {
+      if (cache.client === pending) cache.client = undefined;
+    });
+  }
+  return cache.client;
+}
+
+export async function getDb(): Promise<Db> {
+  const name = process.env.MONGODB_DB;
+  if (!name) throw new Error("MONGODB_DB is not set");
+  const client = await getClient();
+  const db = client.db(name);
+  await ensureIndexes(db);
+  return db;
+}
+
+/** Creates every index this product needs. Idempotent: safe to run any number of times. */
+export async function createIndexes(db: Db): Promise<void> {
+  await Promise.all([
+    // One cached row per YouTube channel, discarded 24h after it was fetched.
+    db.collection("channel_cache").createIndexes([
+      { key: { channelId: 1 }, name: "channelId_unique", unique: true },
+      { key: { fetchedAt: 1 }, name: "fetchedAt_ttl", expireAfterSeconds: DAY_SECONDS },
+    ]),
+    // Rate-limit counters expire at the time stored in `expiresAt`.
+    db.collection("rate_limits").createIndexes([
+      { key: { expiresAt: 1 }, name: "expiresAt_ttl", expireAfterSeconds: 0 },
+    ]),
+  ]);
+}
+
+/** Runs createIndexes once per process per database. */
+export function ensureIndexes(db: Db): Promise<void> {
+  let pending = cache.indexes.get(db.databaseName);
+  if (!pending) {
+    pending = createIndexes(db);
+    cache.indexes.set(db.databaseName, pending);
+    pending.catch(() => {
+      if (cache.indexes.get(db.databaseName) === pending) {
+        cache.indexes.delete(db.databaseName);
+      }
+    });
+  }
+  return pending;
+}
