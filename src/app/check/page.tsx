@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CaptionDropzone } from "@/components/caption-dropzone";
 
 export const metadata = { title: "Check your channel — Tube Check" };
 
@@ -9,6 +10,8 @@ export default function CheckPage() {
       <p className="text-muted">
         The check flow is coming soon.
       </p>
+      {/* Until the channel lookup UI lands (#15) there are no uploads to match against, so files stay unmatched. */}
+      <CaptionDropzone uploads={[]} />
       <Link href="/" className="font-medium text-link underline underline-offset-4">
         Back to home
       </Link>
