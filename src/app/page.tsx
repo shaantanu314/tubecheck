@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Logo } from "@/components/logo";
 
 const steps = [
   {
@@ -19,9 +20,7 @@ export default function Home() {
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-12 px-5 py-12 sm:py-20">
       <section className="flex flex-col gap-5">
-        <p className="inline-flex w-fit items-center rounded-full bg-primary-soft px-3 py-1 text-sm font-medium tracking-wide text-link">
-          Tube Check
-        </p>
+        <Logo />
         <h1 className="text-3xl font-semibold leading-tight tracking-tight sm:text-5xl">
           Will your videos trip YouTube&apos;s reused content review?
         </h1>
