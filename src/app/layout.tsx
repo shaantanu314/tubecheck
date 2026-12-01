@@ -1,5 +1,17 @@
 import type { Metadata } from "next";
+import { SiteFooter } from "@/components/site-footer";
+import { SiteHeader } from "@/components/site-header";
 import "./globals.css";
+
+// cacheComponents forbids reading the clock during prerender; cache it instead.
+async function currentYear() {
+  "use cache";
+  return new Date().getFullYear();
+}
+
+async function Footer() {
+  return <SiteFooter year={await currentYear()} />;
+}
 
 const title = "Tube Check — will your videos trip YouTube's reused content review?";
 const description =
@@ -17,7 +29,13 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <SiteHeader />
+        <main id="content" className="flex flex-1 flex-col">
+          {children}
+        </main>
+        <Footer />
+      </body>
     </html>
   );
 }
