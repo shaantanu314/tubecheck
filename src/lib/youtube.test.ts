@@ -238,3 +238,22 @@ describe("fetchUploads pagination and batching", () => {
     await expect(fetchUploads("nope", 5, { apiKey: KEY, fetch: f })).rejects.toMatchObject({ code: "invalid_input" });
   });
 });
+
+describe("MAX_UPLOADS cap", () => {
+  it("is 200 and clamps larger requests", async () => {
+    const { MAX_UPLOADS, fetchPlaylistUploads } = await import("./youtube");
+    expect(MAX_UPLOADS).toBe(200);
+    const pages: string[] = [];
+    const f = vi.fn(async (input: string | URL | Request) => {
+      const u = new URL(String(input));
+      if (u.pathname.endsWith("/playlistItems")) {
+        pages.push(u.search);
+        const items = Array.from({ length: 50 }, (_, i) => ({ contentDetails: { videoId: `p${pages.length}_${i}` } }));
+        return new Response(JSON.stringify({ items, nextPageToken: "more" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+    await fetchPlaylistUploads("UUabcdefghijklmnopqrstuv", 5000, { apiKey: "k", fetch: f as unknown as typeof fetch });
+    expect(pages).toHaveLength(4); // 4 pages x 50 = 200
+  });
+});

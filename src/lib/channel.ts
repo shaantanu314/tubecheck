@@ -1,6 +1,7 @@
 import type { Db } from "mongodb";
 import {
   fetchPlaylistUploads,
+  MAX_UPLOADS,
   parseChannelInput,
   resolveChannel,
   type Channel,
@@ -81,10 +82,17 @@ export function mongoChannelCache(db: Db, now: () => number = Date.now): Channel
  */
 export async function getChannelWithUploads(
   input: string,
-  deps: { cache?: ChannelCache; youtube?: YouTubeOptions; max?: number; now?: () => number } = {},
+  deps: {
+    cache?: ChannelCache;
+    youtube?: YouTubeOptions;
+    max?: number;
+    now?: () => number;
+    /** Called after a cache miss, before any YouTube call. Throw to refuse the lookup (e.g. rate limits). */
+    beforeFetch?: () => Promise<void>;
+  } = {},
 ): Promise<ChannelResult> {
   const ref = parseChannelInput(input);
-  const { cache, youtube, max = 200 } = deps;
+  const { cache, youtube, max = MAX_UPLOADS } = deps;
 
   if (cache) {
     try {
@@ -94,6 +102,8 @@ export async function getChannelWithUploads(
       // Cache unavailable: carry on without it.
     }
   }
+
+  await deps.beforeFetch?.();
 
   const channel = await resolveChannel(input, youtube);
   const uploads = await fetchPlaylistUploads(channel.uploadsPlaylistId, max, youtube);

@@ -74,6 +74,13 @@ const YOUTUBE_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com"
 const PAGE_SIZE = 50;
 const SHORT_MAX_SECONDS = 180;
 
+/**
+ * Hard cap on uploads fetched per lookup. A full 200-video lookup costs about 9 quota units out of the
+ * 10,000/day free quota: 1 (channels.list) + 4 (playlistItems pages of 50) + 4 (videos.list batches of 50).
+ * Larger values are clamped so one caller can't ask for an unbounded, quota-hungry lookup.
+ */
+export const MAX_UPLOADS = 200;
+
 const INVALID_INPUT_MESSAGE =
   "Enter a channel URL (youtube.com/@handle or youtube.com/channel/UC…), an @handle, or a channel ID starting with UC.";
 
@@ -222,7 +229,7 @@ type VideosResponse = {
  */
 export async function fetchUploads(
   channelId: string,
-  max = 200,
+  max = MAX_UPLOADS,
   options: YouTubeOptions = {},
 ): Promise<Upload[]> {
   if (!CHANNEL_ID_RE.test(channelId)) throw new YouTubeError("invalid_input", INVALID_INPUT_MESSAGE);
@@ -232,10 +239,10 @@ export async function fetchUploads(
 /** Same as fetchUploads but takes the uploads playlist ID returned by resolveChannel. */
 export async function fetchPlaylistUploads(
   uploadsPlaylistId: string,
-  max = 200,
+  max = MAX_UPLOADS,
   options: YouTubeOptions = {},
 ): Promise<Upload[]> {
-  const limit = Math.max(0, Math.floor(max));
+  const limit = Math.min(MAX_UPLOADS, Math.max(0, Math.floor(max)));
   const videoIds: string[] = [];
   let pageToken: string | undefined;
 
