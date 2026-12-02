@@ -2,7 +2,10 @@
  * Caption file parsing and matching for Tube Check. Pure TypeScript: no Node, DB or network imports.
  * It runs in the browser only, so caption text never leaves the device.
  */
+import type { CaptionMetrics } from "./risk";
 import { estimateSimilarity, jaccard, minhash, normalize, shingles, type Signature } from "./similarity";
+
+export type { CaptionMetrics };
 
 export const MAX_CAPTION_FILES = 300;
 export const MAX_CAPTION_BYTES = 2 * 1024 * 1024; // 2 MB per file
@@ -182,17 +185,8 @@ export function matchCaptionToVideo(fileName: string, uploads: readonly VideoRef
 // Derived metrics
 // ---------------------------------------------------------------------------
 
-export type CaptionMetrics = {
-  videoId: string;
-  /** Spoken words per minute of video, or null if the duration is unknown. */
-  wordsPerMinute: number | null;
-  /** Similarity (0..1) to the most similar other uploaded transcript, via MinHash; null if there is no other. */
-  transcriptNeighbour: number | null;
-};
-
 /**
  * One entry per distinct matched video. If several files match the same video, the one with the most words wins.
- * Same shape as `CaptionMetrics` in risk.ts.
  */
 export function deriveCaptionMetrics(
   items: readonly { videoId: string; captions: ParsedCaptions }[],

@@ -49,14 +49,18 @@ export function CaptionDropzone({
   const [notice, setNotice] = useState("");
   const [dragging, setDragging] = useState(false);
   const nextId = useRef(1);
+  // Files already added or being read. Kept in a ref (not read from `entries`) so two drops made before the
+  // first finishes reading are counted together and can't exceed the cap.
+  const reserved = useRef(0);
   const inputId = useId();
   const noticeId = useId();
 
   async function addFiles(list: FileList | File[]) {
     const files = Array.from(list);
     if (files.length === 0) return;
-    const room = Math.max(0, MAX_CAPTION_FILES - entries.length);
+    const room = Math.max(0, MAX_CAPTION_FILES - reserved.current);
     const accepted = files.slice(0, room);
+    reserved.current += accepted.length;
     setNotice(
       files.length > room
         ? `Only ${MAX_CAPTION_FILES} files can be added; ${files.length - room} were skipped.`
@@ -185,7 +189,10 @@ export function CaptionDropzone({
                     <td className="px-3 py-2 text-right">
                       <button
                         type="button"
-                        onClick={() => setEntries((prev) => prev.filter((p) => p.id !== e.id))}
+                        onClick={() => {
+                          reserved.current = Math.max(0, reserved.current - 1);
+                          setEntries((prev) => prev.filter((p) => p.id !== e.id));
+                        }}
                         className="rounded-lg px-2 py-1 text-link underline underline-offset-4"
                         aria-label={`Remove ${e.name}`}
                       >

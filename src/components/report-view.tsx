@@ -1,0 +1,281 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import {
+  buildReportMarkdown,
+  DISCLAIMER,
+  filterRows,
+  INPUT_LABEL,
+  LEVEL_LABEL,
+  reportFileName,
+  reportRows,
+  reviewerRows,
+  videoUrl,
+  type FormatFilter,
+  type ReportRow,
+  type RiskFilter,
+} from "@/lib/report";
+import type { Level, RiskResult } from "@/lib/risk";
+import type { Upload } from "@/lib/youtube";
+
+/**
+ * The report for one scored channel. Everything here is computed in the browser from `result`;
+ * the Markdown export is built client-side and downloaded without any request.
+ */
+
+const LEVEL_CLASS: Record<Level, string> = {
+  low: "bg-risk-low-soft text-risk-low",
+  medium: "bg-risk-medium-soft text-risk-medium",
+  high: "bg-risk-high-soft text-risk-high",
+};
+
+function ScoreBadge({ level, score }: { level: Level; score: number }) {
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${LEVEL_CLASS[level]}`}>
+      {LEVEL_LABEL[level]} <span aria-hidden="true">·</span> <span>{score}</span>
+      <span className="sr-only"> out of 100</span>
+    </span>
+  );
+}
+
+function Thumb({ url }: { url: string }) {
+  // Fixed box so a slow or missing image never shifts the layout.
+  return (
+    <div className="h-[54px] w-24 shrink-0 overflow-hidden rounded-lg bg-surface-muted">
+      {url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt="" width={96} height={54} loading="lazy" className="h-full w-full object-cover" />
+      ) : null}
+    </div>
+  );
+}
+
+function VideoTitle({ upload }: { upload: Upload }) {
+  return (
+    <a
+      href={videoUrl(upload.videoId)}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="min-w-0 break-words font-medium text-link underline underline-offset-4"
+    >
+      {upload.title}
+      <span className="sr-only"> (opens YouTube in a new tab)</span>
+    </a>
+  );
+}
+
+function FilterGroup<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          aria-pressed={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={`rounded-full border px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+            value === o.value
+              ? "border-primary bg-primary text-primary-foreground"
+              : "border-border bg-surface text-foreground"
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function VideoCard({ row }: { row: ReportRow }) {
+  const { upload, risk } = row;
+  return (
+    <li className="rounded-2xl border border-border bg-surface p-3">
+      <div className="flex items-start gap-3">
+        <Thumb url={upload.thumbnailUrl} />
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <VideoTitle upload={upload} />
+          <div className="flex flex-wrap items-center gap-2">
+            <ScoreBadge level={risk.level} score={risk.score} />
+            {upload.isShort && <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs text-muted">Short</span>}
+            {risk.inReviewerSet && (
+              <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs text-accent-text">Reviewer set</span>
+            )}
+          </div>
+        </div>
+      </div>
+      <details className="mt-2 text-sm">
+        <summary className="cursor-pointer rounded-lg py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+          {risk.reasons.length === 0
+            ? "No issues found"
+            : `${risk.reasons.length} reason${risk.reasons.length === 1 ? "" : "s"} and fixes`}
+        </summary>
+        {risk.reasons.length === 0 ? (
+          <p className="mt-1 text-muted">Nothing in the data we checked stands out for this video.</p>
+        ) : (
+          <ul className="mt-2 flex flex-col gap-3">
+            {risk.reasons.map((r) => (
+              <li key={r.signal} className="break-words">
+                <p>{r.message}</p>
+                <p className="text-muted">
+                  <span className="font-medium text-foreground">Fix:</span> {r.fix}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+    </li>
+  );
+}
+
+export function ReportView({
+  channelTitle,
+  uploads,
+  result,
+}: {
+  channelTitle: string;
+  uploads: readonly Upload[];
+  result: RiskResult;
+}) {
+  const [riskFilter, setRiskFilter] = useState<RiskFilter>("all");
+  const [format, setFormat] = useState<FormatFilter>("all");
+
+  const rows = useMemo(() => reportRows(uploads, result), [uploads, result]);
+  const reviewer = useMemo(() => reviewerRows(rows), [rows]);
+  const visible = useMemo(() => filterRows(rows, riskFilter, format), [rows, riskFilter, format]);
+  const { summary } = result;
+
+  function exportMarkdown() {
+    const md = buildReportMarkdown({
+      channelTitle,
+      uploads,
+      result,
+      generatedOn: new Date().toISOString().slice(0, 10),
+    });
+    const url = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = reportFileName(channelTitle);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    // Safari (including iOS) starts the download asynchronously, so revoking right away can make it fail.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  return (
+    <section aria-labelledby="report-h" className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="report-h" className="min-w-0 break-words text-2xl font-semibold tracking-tight">
+          Report for {channelTitle}
+        </h2>
+        <button
+          type="button"
+          onClick={exportMarkdown}
+          className="rounded-xl border border-border bg-surface px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          Export report
+        </button>
+      </div>
+
+      <p className="rounded-xl bg-surface-muted px-4 py-3 text-sm text-muted">{DISCLAIMER}</p>
+
+      <div aria-labelledby="summary-h" role="region" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4">
+        <h3 id="summary-h" className="text-lg font-semibold">
+          Summary
+        </h3>
+        <div className="flex flex-wrap items-center gap-3">
+          <ScoreBadge level={summary.overallLevel} score={summary.overallScore} />
+          <span className="text-sm text-muted">
+            Inputs used: {summary.inputsUsed.map((i) => INPUT_LABEL[i]).join(", ")}
+          </span>
+        </div>
+        <p className="text-sm text-muted">{summary.inputsNote}</p>
+        <div>
+          <h4 className="text-sm font-semibold">Top issues</h4>
+          {summary.topIssues.length === 0 ? (
+            <p className="text-sm text-muted">No widespread issues found.</p>
+          ) : (
+            <ol className="mt-1 list-decimal pl-5 text-sm">
+              {summary.topIssues.map((t) => (
+                <li key={t} className="break-words">
+                  {t}
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <h3 className="text-lg font-semibold">Reviewer is likely to look at these first</h3>
+        {reviewer.length === 0 ? (
+          <p className="text-sm text-muted">No videos picked.</p>
+        ) : (
+          <ul className="flex flex-col gap-3" aria-label="Reviewer set">
+            {reviewer.map((r) => (
+              <li key={r.upload.videoId} className="flex items-start gap-3 rounded-2xl border border-border bg-surface p-3">
+                <Thumb url={r.upload.thumbnailUrl} />
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <VideoTitle upload={r.upload} />
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                    <ScoreBadge level={r.risk.level} score={r.risk.score} />
+                    <span>{r.risk.reviewerReasons.join(", ")}</span>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <h3 className="text-lg font-semibold">All videos, riskiest first</h3>
+        <div className="flex flex-col gap-2">
+          <FilterGroup<RiskFilter>
+            label="Filter by risk"
+            value={riskFilter}
+            onChange={setRiskFilter}
+            options={[
+              { value: "all", label: "All" },
+              { value: "high", label: "High" },
+              { value: "reviewer", label: "Reviewer set" },
+            ]}
+          />
+          <FilterGroup<FormatFilter>
+            label="Filter by format"
+            value={format}
+            onChange={setFormat}
+            options={[
+              { value: "all", label: "Long-form and Shorts" },
+              { value: "long", label: "Long-form" },
+              { value: "shorts", label: "Shorts" },
+            ]}
+          />
+        </div>
+        <p role="status" className="text-sm text-muted">
+          Showing {visible.length} of {rows.length} video{rows.length === 1 ? "" : "s"}.
+        </p>
+        {visible.length === 0 ? (
+          <p className="text-sm text-muted">No videos match these filters.</p>
+        ) : (
+          <ul className="flex flex-col gap-3" aria-label="Ranked videos">
+            {visible.map((r) => (
+              <VideoCard key={r.upload.videoId} row={r} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+}

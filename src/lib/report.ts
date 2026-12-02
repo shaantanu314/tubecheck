@@ -1,0 +1,120 @@
+/**
+ * Report helpers for Tube Check: joins risk results to uploads, filters them and builds the Markdown export.
+ * Pure TypeScript with no Node, DB or network imports, so it runs in the browser and nothing leaves the device.
+ */
+import type { Level, RiskResult, VideoRisk } from "./risk";
+import type { Upload } from "./youtube";
+
+export const DISCLAIMER =
+  "Estimate based on YouTube's published policies. Not affiliated with YouTube; not a monetization decision.";
+
+export type ReportRow = { upload: Upload; risk: VideoRisk };
+
+export type RiskFilter = "all" | "high" | "reviewer";
+export type FormatFilter = "all" | "long" | "shorts";
+
+export const LEVEL_LABEL: Record<Level, string> = { low: "Low", medium: "Medium", high: "High" };
+
+export const INPUT_LABEL = {
+  uploads: "public upload data",
+  captions: "caption files",
+  studio: "Studio export",
+} as const;
+
+export function videoUrl(videoId: string): string {
+  return `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+}
+
+/** Joins each scored video to its upload, keeping the (riskiest-first) order of `result.videos`. */
+export function reportRows(uploads: readonly Upload[], result: RiskResult): ReportRow[] {
+  const byId = new Map(uploads.map((u) => [u.videoId, u]));
+  const rows: ReportRow[] = [];
+  for (const risk of result.videos) {
+    const upload = byId.get(risk.videoId);
+    if (upload) rows.push({ upload, risk });
+  }
+  return rows;
+}
+
+export function filterRows(rows: readonly ReportRow[], risk: RiskFilter, format: FormatFilter): ReportRow[] {
+  return rows.filter(({ upload, risk: r }) => {
+    if (risk === "high" && r.level !== "high") return false;
+    if (risk === "reviewer" && !r.inReviewerSet) return false;
+    if (format === "shorts" && !upload.isShort) return false;
+    if (format === "long" && upload.isShort) return false;
+    return true;
+  });
+}
+
+export function reviewerRows(rows: readonly ReportRow[]): ReportRow[] {
+  return rows.filter((r) => r.risk.inReviewerSet);
+}
+
+/** Escapes characters that would break Markdown links or formatting inside a title. */
+function escapeMd(text: string): string {
+  return text.replace(/\s+/g, " ").trim().replace(/([\\`*_{}[\]()#+!|<>~-])/g, "\\$1");
+}
+
+function videoLine(row: ReportRow): string {
+  return `[${escapeMd(row.upload.title)}](${videoUrl(row.upload.videoId)})`;
+}
+
+export function buildReportMarkdown(args: {
+  channelTitle: string;
+  uploads: readonly Upload[];
+  result: RiskResult;
+  /** Shown under the title; pass for deterministic output in tests. */
+  generatedOn?: string;
+}): string {
+  const { channelTitle, uploads, result } = args;
+  const { summary } = result;
+  const rows = reportRows(uploads, result);
+  const reviewer = reviewerRows(rows);
+  const lines: string[] = [];
+
+  lines.push(`# Tube Check report: ${escapeMd(channelTitle)}`, "");
+  if (args.generatedOn) lines.push(`Generated on ${args.generatedOn}.`, "");
+  lines.push(`> ${DISCLAIMER}`, "");
+
+  lines.push("## Summary", "");
+  lines.push(`- **Overall level:** ${LEVEL_LABEL[summary.overallLevel]} (${summary.overallScore}/100)`);
+  lines.push(`- **Inputs used:** ${summary.inputsUsed.map((i) => INPUT_LABEL[i]).join(", ")}`);
+  lines.push(`- **Videos checked:** ${rows.length}`);
+  lines.push("", summary.inputsNote, "");
+  lines.push("### Top issues", "");
+  if (summary.topIssues.length === 0) lines.push("No widespread issues found.");
+  else summary.topIssues.forEach((t, i) => lines.push(`${i + 1}. ${t}`));
+  lines.push("");
+
+  lines.push("## Reviewer is likely to look at these first", "");
+  if (reviewer.length === 0) lines.push("No videos picked.");
+  for (const r of reviewer) {
+    const why = r.risk.reviewerReasons.length ? ` (${r.risk.reviewerReasons.join(", ")})` : "";
+    lines.push(`- ${videoLine(r)}: ${LEVEL_LABEL[r.risk.level]}, score ${r.risk.score}${why}`);
+  }
+  lines.push("");
+
+  lines.push("## All videos, riskiest first", "");
+  rows.forEach((r, i) => {
+    lines.push(`### ${i + 1}. ${videoLine(r)}`, "");
+    lines.push(`Score ${r.risk.score}/100 (${LEVEL_LABEL[r.risk.level]})${r.upload.isShort ? ", Short" : ""}`, "");
+    if (r.risk.reasons.length === 0) lines.push("No issues found for this video.", "");
+    for (const reason of r.risk.reasons) {
+      lines.push(`- ${reason.message}`, `  - Fix: ${reason.fix}`);
+    }
+    if (r.risk.reasons.length > 0) lines.push("");
+  });
+
+  lines.push("---", "", DISCLAIMER, "");
+  return lines.join("\n");
+}
+
+/** A safe file name such as `tubecheck-my-channel.md`. */
+export function reportFileName(channelTitle: string): string {
+  const slug = channelTitle
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+  return `tubecheck-${slug || "report"}.md`;
+}

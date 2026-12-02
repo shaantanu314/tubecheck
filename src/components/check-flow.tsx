@@ -1,0 +1,177 @@
+"use client";
+
+import { useCallback, useId, useRef, useState, type FormEvent } from "react";
+import { CaptionDropzone } from "@/components/caption-dropzone";
+import { ReportView } from "@/components/report-view";
+import { StudioImport } from "@/components/studio-import";
+import { scoreChannel, type CaptionMetrics, type RiskResult, type StudioMetrics } from "@/lib/risk";
+import type { Channel, Upload } from "@/lib/youtube";
+
+/**
+ * The /check flow: look up a channel (GET /api/channel), optionally add caption files and a Studio export
+ * (both parsed in the browser), then score everything client-side and show the report.
+ */
+
+type Lookup = { channel: Channel; uploads: Upload[] };
+type Status = "idle" | "loading" | "error" | "loaded";
+
+const NETWORK_ERROR = "We couldn't reach Tube Check. Check your connection and try again.";
+const GENERIC_ERROR = "Something went wrong. Please try again.";
+
+/** Reads the friendly `error` text from a failed /api/channel response (400, 404, 429, 5xx all use it). */
+async function errorText(res: Response): Promise<string> {
+  try {
+    const body: unknown = await res.json();
+    if (body && typeof body === "object" && "error" in body && typeof body.error === "string" && body.error) {
+      return body.error;
+    }
+  } catch {
+    // Not JSON: fall through.
+  }
+  return GENERIC_ERROR;
+}
+
+function isLookup(x: unknown): x is Lookup {
+  if (!x || typeof x !== "object") return false;
+  const o = x as { channel?: { title?: unknown }; uploads?: unknown };
+  return typeof o.channel?.title === "string" && Array.isArray(o.uploads);
+}
+
+export function CheckFlow() {
+  const [input, setInput] = useState("");
+  const [status, setStatus] = useState<Status>("idle");
+  const [error, setError] = useState("");
+  const [lookup, setLookup] = useState<Lookup | null>(null);
+  const [captions, setCaptions] = useState<CaptionMetrics[]>([]);
+  const [studio, setStudio] = useState<StudioMetrics[]>([]);
+  const [report, setReport] = useState<{ result: RiskResult; uploads: Upload[]; title: string } | null>(null);
+  const requestId = useRef(0);
+  const inputId = useId();
+  const errorId = useId();
+
+  // New files or matches make an old report stale, so hide it until the creator analyzes again.
+  const onCaptions = useCallback((m: CaptionMetrics[]) => {
+    setCaptions(m);
+    setReport(null);
+  }, []);
+  const onStudio = useCallback((m: StudioMetrics[]) => {
+    setStudio(m);
+    setReport(null);
+  }, []);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const value = input.trim();
+    if (!value || status === "loading") return;
+    const mine = ++requestId.current;
+    setStatus("loading");
+    setError("");
+    try {
+      const res = await fetch(`/api/channel?input=${encodeURIComponent(value)}`);
+      if (mine !== requestId.current) return;
+      if (!res.ok) {
+        const message = await errorText(res);
+        if (mine !== requestId.current) return;
+        setError(message);
+        setStatus("error");
+        return;
+      }
+      const body: unknown = await res.json();
+      if (mine !== requestId.current) return;
+      if (!isLookup(body)) {
+        setError(GENERIC_ERROR);
+        setStatus("error");
+        return;
+      }
+      if (body.uploads.length === 0) {
+        setError("This channel has no public videos to check yet.");
+        setStatus("error");
+        return;
+      }
+      setLookup(body);
+      setCaptions([]);
+      setStudio([]);
+      setReport(null);
+      setStatus("loaded");
+    } catch {
+      if (mine !== requestId.current) return;
+      setError(NETWORK_ERROR);
+      setStatus("error");
+    }
+  }
+
+  function analyze() {
+    if (!lookup) return;
+    setReport({
+      result: scoreChannel({ uploads: lookup.uploads, captions, studio }),
+      uploads: lookup.uploads,
+      title: lookup.channel.title,
+    });
+  }
+
+  const loading = status === "loading";
+
+  return (
+    <div className="flex flex-col gap-8">
+      <form onSubmit={submit} className="flex flex-col gap-3" noValidate>
+        <label htmlFor={inputId} className="font-medium">
+          Channel URL, @handle or channel ID
+        </label>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input
+            id={inputId}
+            type="text"
+            inputMode="url"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="@yourchannel"
+            maxLength={200}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            aria-invalid={status === "error"}
+            aria-describedby={status === "error" ? errorId : undefined}
+            className="min-w-0 flex-1 rounded-xl border border-border bg-surface px-4 py-3 text-base"
+          />
+          <button
+            type="submit"
+            disabled={loading || input.trim() === ""}
+            className="rounded-xl bg-primary px-5 py-3 font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60"
+          >
+            {loading ? "Looking up…" : "Look up channel"}
+          </button>
+        </div>
+        <p role="status" className="min-h-5 text-sm text-muted">
+          {loading ? "Looking up your channel and its public videos…" : ""}
+        </p>
+        {status === "error" && (
+          <p id={errorId} role="alert" className="break-words rounded-xl bg-risk-high-soft px-4 py-3 text-sm text-risk-high">
+            {error}
+          </p>
+        )}
+      </form>
+
+      {lookup && (
+        // Keyed by channel so switching channels starts the optional inputs from scratch.
+        <div key={lookup.channel.channelId} className="flex flex-col gap-8">
+          <p className="break-words">
+            Found <span className="font-semibold">{lookup.channel.title}</span> with {lookup.uploads.length} public video
+            {lookup.uploads.length === 1 ? "" : "s"}. Add the optional files below for a more accurate result, then analyze.
+          </p>
+          <CaptionDropzone uploads={lookup.uploads} onMetrics={onCaptions} />
+          <StudioImport uploads={lookup.uploads} onMetrics={onStudio} />
+          <div>
+            <button
+              type="button"
+              onClick={analyze}
+              className="rounded-xl bg-primary px-6 py-3 font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              Analyze
+            </button>
+          </div>
+          {report && <ReportView channelTitle={report.title} uploads={report.uploads} result={report.result} />}
+        </div>
+      )}
+    </div>
+  );
+}

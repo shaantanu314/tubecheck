@@ -86,6 +86,18 @@ describe("CaptionDropzone", () => {
     await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(301)); // header + 300
   });
 
+  it("keeps the 300 file cap when two drops are made before the first finishes reading", async () => {
+    render(<CaptionDropzone uploads={uploads} />);
+    const input = screen.getByLabelText(/Drop \.srt/i) as HTMLInputElement;
+    const batch = (prefix: string) => Array.from({ length: 200 }, (_, i) => new File([SRT], `${prefix}${i}.srt`));
+    await act(async () => {
+      fireEvent.change(input, { target: { files: batch("a") } });
+      fireEvent.change(input, { target: { files: batch("b") } }); // made while the first is still being read
+    });
+    await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(301)); // header + 300
+    expect(screen.getByText(/Only 300 files can be added; 100 were skipped/)).toBeInTheDocument();
+  });
+
   it("explains that a channel lookup is needed when there are no uploads to match", async () => {
     render(<CaptionDropzone uploads={[]} />);
     await chooseFiles([new File([SRT], "a.srt")]);
