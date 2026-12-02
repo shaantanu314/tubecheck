@@ -1,52 +1,56 @@
 @import "tailwindcss";
 
-/* Tube Check palette. Light = default, dark follows prefers-color-scheme.
-   Brand: indigo primary + teal accent (deliberately not YouTube red). */
+/* Tube Check palette: YouTube-inspired (signature red + charcoal), original artwork.
+   Light = warm off-white; dark = near-black charcoal and follows prefers-color-scheme. */
 :root {
-  --background: #f6f7ff;
-  --foreground: #14142b;
+  --background: #fbf8f6;
+  --foreground: #0f0f0f;
   --surface: #ffffff;
-  --surface-muted: #eceeff;
-  --border: #d6d9f2;
-  --muted: #4a5073;
-  --primary: #4f46e5;
-  --primary-hover: #4338ca;
+  --surface-muted: #f4eeec;
+  --border: #e4d9d6;
+  --muted: #5a4d4a;
+  --primary: #cc0000;
+  --primary-hover: #a80000;
   --primary-foreground: #ffffff;
-  --primary-soft: #e0e2ff;
-  --link: #4338ca;
-  --accent: #0d9488;
-  --accent-soft: #d5f5f0;
-  --accent-text: #0f766e;
+  --primary-soft: #ffe3e1;
+  --link: #b00000;
+  --accent: #d97706;
+  --accent-soft: #fff0d2;
+  --accent-text: #7c4a03;
   --risk-low: #15803d;
   --risk-low-soft: #dcfce7;
   --risk-medium: #92400e;
   --risk-medium-soft: #fef3c7;
-  --risk-high: #be123c;
-  --risk-high-soft: #ffe4e9;
+  --risk-high: #a3123a;
+  --risk-high-soft: #ffe4ec;
+  --glow: #ff3b30;
+  --gradient-brand: linear-gradient(135deg, #e00020 0%, #ff5a1f 55%, #f59e0b 100%);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0b0b1a;
-    --foreground: #ececff;
-    --surface: #14142b;
-    --surface-muted: #1c1c3a;
-    --border: #2d2d55;
-    --muted: #a5aad0;
-    --primary: #4f46e5;
-    --primary-hover: #5a52ea;
+    --background: #0f0f0f;
+    --foreground: #f1f1f1;
+    --surface: #181818;
+    --surface-muted: #212121;
+    --border: #343434;
+    --muted: #aaaaaa;
+    --primary: #e0001f;
+    --primary-hover: #c8001c;
     --primary-foreground: #ffffff;
-    --primary-soft: #26265a;
-    --link: #a5b4fc;
-    --accent: #2dd4bf;
-    --accent-soft: #0f2d33;
-    --accent-text: #5eead4;
+    --primary-soft: #3b1216;
+    --link: #ff8a94;
+    --accent: #ffb400;
+    --accent-soft: #2b2108;
+    --accent-text: #ffc94d;
     --risk-low: #4ade80;
     --risk-low-soft: #0f2e1b;
     --risk-medium: #fbbf24;
     --risk-medium-soft: #33270b;
-    --risk-high: #fb7185;
-    --risk-high-soft: #3a1220;
+    --risk-high: #ff8fa8;
+    --risk-high-soft: #3d1020;
+    --glow: #ff2d3f;
+    --gradient-brand: linear-gradient(135deg, #ff2a45 0%, #ff6a2a 55%, #ffb400 100%);
   }
 }
 
@@ -71,14 +75,16 @@
   --color-risk-medium-soft: var(--risk-medium-soft);
   --color-risk-high: var(--risk-high);
   --color-risk-high-soft: var(--risk-high-soft);
+  --color-glow: var(--glow);
+  --background-image-brand: var(--gradient-brand);
 }
 
 body {
   background-color: var(--background);
   /* soft brand glows behind the page, fixed so they don't tile on long pages */
   background-image:
-    radial-gradient(60rem 30rem at 15% -10%, color-mix(in srgb, var(--primary) 16%, transparent), transparent 70%),
-    radial-gradient(50rem 28rem at 95% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 70%);
+    radial-gradient(60rem 30rem at 15% -10%, color-mix(in srgb, var(--glow) 18%, transparent), transparent 70%),
+    radial-gradient(50rem 28rem at 95% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%);
   background-repeat: no-repeat;
   background-attachment: fixed;
   color: var(--foreground);

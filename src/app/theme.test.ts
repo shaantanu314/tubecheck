@@ -31,6 +31,7 @@ const tokens = [
   "primary", "primary-hover", "primary-foreground", "primary-soft", "link",
   "accent", "accent-soft", "accent-text",
   "risk-low", "risk-low-soft", "risk-medium", "risk-medium-soft", "risk-high", "risk-high-soft",
+  "glow",
 ];
 
 describe("theme tokens", () => {
@@ -40,6 +41,32 @@ describe("theme tokens", () => {
       expect(dark[t], `dark --${t}`).toBeDefined();
       expect(css).toContain(`--color-${t}: var(--${t})`);
     }
+  });
+
+  it("exposes the brand gradient and glow for animation work", () => {
+    expect(css).toMatch(/--gradient-brand:\s*linear-gradient/);
+    expect(css).toContain("--background-image-brand: var(--gradient-brand)");
+    expect(css).toContain("--color-glow: var(--glow)");
+  });
+
+  it("uses a YouTube-style red primary on charcoal in dark mode", () => {
+    const hue = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+      return { r, g, b };
+    };
+    for (const p of [light, dark]) {
+      const c = hue(p.primary);
+      expect(c.r).toBeGreaterThan(180);
+      expect(c.g).toBeLessThan(40);
+      expect(c.b).toBeLessThan(60);
+    }
+    expect(lum(dark.background)).toBeLessThan(0.02);
+  });
+
+  it("keeps high risk visually distinct from the brand red", () => {
+    expect(light["risk-high"]).not.toBe(light.primary);
+    expect(dark["risk-high"]).not.toBe(dark.primary);
+    expect(contrast(dark["risk-high"], dark.primary)).toBeGreaterThan(1.5);
   });
 
   it("is no longer plain black and white", () => {
@@ -57,6 +84,8 @@ describe("theme tokens", () => {
       expect(contrast(p.link, p["primary-soft"])).toBeGreaterThanOrEqual(4.5);
       expect(contrast(p["accent-text"], p["accent-soft"])).toBeGreaterThanOrEqual(4.5);
       expect(contrast(p.muted, p["accent-soft"])).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(p.link, p.background)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(p.link, p.surface)).toBeGreaterThanOrEqual(4.5);
       for (const r of ["low", "medium", "high"]) {
         expect(contrast(p[`risk-${r}`], p[`risk-${r}-soft`])).toBeGreaterThanOrEqual(4.5);
       }

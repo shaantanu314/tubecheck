@@ -8,7 +8,7 @@ type LogoProps = {
 
 /**
  * Tube Check logo: a magnifier (checking) around a small play-style triangle,
- * on a rounded indigo→teal square. Original artwork, deliberately not YouTube's logo or red.
+ * on a rounded red gradient square. Original artwork, not YouTube's logo.
  */
 export function Logo({ variant = "full", className }: LogoProps) {
   const gid = useId();
@@ -28,7 +28,7 @@ export function Logo({ variant = "full", className }: LogoProps) {
         <defs>
           <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" style={{ stopColor: "var(--primary)" }} />
-            <stop offset="1" style={{ stopColor: "var(--accent)" }} />
+            <stop offset="1" style={{ stopColor: "var(--primary-hover)" }} />
           </linearGradient>
         </defs>
         <rect width="64" height="64" rx="16" fill={`url(#${gid})`} />

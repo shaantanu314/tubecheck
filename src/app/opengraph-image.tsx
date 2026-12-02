@@ -16,16 +16,16 @@ export default function OpengraphImage() {
           justifyContent: "center",
           gap: 36,
           padding: 80,
-          color: "#ececff",
-          background: "linear-gradient(135deg, #1e1b4b 0%, #0b0b1a 55%, #0f3d3a 100%)",
+          color: "#f1f1f1",
+          background: "linear-gradient(135deg, #3a0a10 0%, #0f0f0f 55%, #2e2006 100%)",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 28 }}>
           <svg width="120" height="120" viewBox="0 0 64 64">
             <defs>
               <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stopColor="#4f46e5" />
-                <stop offset="1" stopColor="#0d9488" />
+                <stop offset="0" stopColor="#ff2a45" />
+                <stop offset="1" stopColor="#a80016" />
               </linearGradient>
             </defs>
             <rect width="64" height="64" rx="16" fill="url(#g)" />
@@ -38,7 +38,7 @@ export default function OpengraphImage() {
         <div style={{ fontSize: 60, fontWeight: 700, lineHeight: 1.15, maxWidth: 980 }}>
           Will your videos trip YouTube&apos;s reused content review?
         </div>
-        <div style={{ fontSize: 30, color: "#a5aad0" }}>
+        <div style={{ fontSize: 30, color: "#aaaaaa" }}>
           Find out before you apply or appeal. Not affiliated with YouTube.
         </div>
       </div>
