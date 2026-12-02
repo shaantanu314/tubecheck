@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Workflow } from "@/components/workflow";
 
 const steps = [
   {
@@ -85,25 +86,7 @@ export default function Home() {
         <h2 id="how-it-works-title" className="text-2xl font-semibold tracking-tight sm:text-3xl">
           How it works
         </h2>
-        <ol className="mt-8 grid gap-4 md:grid-cols-3">
-          {steps.map((step, i) => (
-            <li
-              key={step.title}
-              className="flex gap-4 rounded-xl border border-border bg-surface p-5 shadow-sm"
-            >
-              <span
-                aria-hidden
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground"
-              >
-                {i + 1}
-              </span>
-              <div className="flex flex-col gap-1">
-                <h3 className="font-medium">{step.title}</h3>
-                <p className="text-muted">{step.body}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
+        <Workflow steps={steps} />
       </section>
 
       <section
