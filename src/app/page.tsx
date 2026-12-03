@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Hero } from "@/components/hero";
 import { Workflow } from "@/components/workflow";
 
 const steps = [
@@ -50,33 +51,10 @@ const faqs = [
   },
 ];
 
-const ctaClass =
-  "inline-flex h-12 w-full items-center justify-center rounded-full bg-primary px-7 font-medium text-primary-foreground shadow-lg shadow-primary/25 transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto";
-
 export default function Home() {
   return (
     <>
-      <section className="mx-auto flex w-full max-w-6xl flex-col items-start gap-6 px-5 pb-16 pt-14 sm:pb-24 sm:pt-24 lg:max-w-4xl lg:items-center lg:text-center">
-        <p className="inline-flex items-center gap-2 rounded-full bg-primary-soft px-3 py-1 text-sm font-medium text-link">
-          <span aria-hidden className="h-2 w-2 rounded-full bg-accent" />
-          Free · no sign-in
-        </p>
-        <h1 className="text-4xl font-semibold leading-tight tracking-tight sm:text-6xl">
-          Will your videos trip YouTube&apos;s reused content review?
-        </h1>
-        <p className="max-w-2xl text-lg leading-8 text-muted">
-          Find which of your videos will trip YouTube&apos;s inauthentic / reused
-          content review, before you apply or appeal.
-        </p>
-        <div className="flex w-full flex-col items-start gap-3 sm:w-auto lg:items-center">
-          <Link href="/check" className={ctaClass}>
-            Check my channel
-          </Link>
-          <p className="text-sm text-muted">
-            Your captions stay in your browser.
-          </p>
-        </div>
-      </section>
+      <Hero />
 
       <section
         id="how-it-works"

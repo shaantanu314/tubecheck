@@ -25,6 +25,8 @@
   --risk-high-soft: #ffe4ec;
   --glow: #ff3b30;
   --gradient-brand: linear-gradient(135deg, #e00020 0%, #ff5a1f 55%, #f59e0b 100%);
+  /* Text-safe version of the brand gradient: every stop is at least 3:1 on --background (large text). */
+  --gradient-text: linear-gradient(135deg, #cc0000 0%, #c2410c 55%, #b45309 100%);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -51,6 +53,7 @@
     --risk-high-soft: #3d1020;
     --glow: #ff2d3f;
     --gradient-brand: linear-gradient(135deg, #ff2a45 0%, #ff6a2a 55%, #ffb400 100%);
+    --gradient-text: linear-gradient(135deg, #ff2a45 0%, #ff6a2a 55%, #ffb400 100%);
   }
 }
 
@@ -77,6 +80,7 @@
   --color-risk-high-soft: var(--risk-high-soft);
   --color-glow: var(--glow);
   --background-image-brand: var(--gradient-brand);
+  --background-image-brand-text: var(--gradient-text);
 }
 
 body {
@@ -89,4 +93,47 @@ body {
   background-attachment: fixed;
   color: var(--foreground);
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+/* Hero: hide reveal targets only when JS will animate them (and motion is allowed), so no-JS and
+   reduced-motion visitors see the finished page. The failsafe un-hides after 4s if hydration stalls. */
+@keyframes hero-failsafe {
+  to {
+    opacity: 1;
+  }
+}
+
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  [data-hero="pending"] [data-hero-reveal],
+  [data-hero="pending"] [data-hero-word] {
+    opacity: 0;
+    animation: hero-failsafe 0.01s 4s forwards;
+  }
+}
+
+.hero {
+  --mx: 0;
+  --my: 0;
+}
+
+.hero-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--foreground) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--foreground) 7%, transparent) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 35%, black 25%, transparent 75%);
+}
+
+/* Pointer spotlight; stays off-screen until the pointer moves (--mx/--my are set from JS). */
+.hero-spot {
+  background: radial-gradient(
+    28rem circle at calc(var(--mx) * 1px) calc(var(--my) * 1px),
+    color-mix(in srgb, var(--glow) 16%, transparent),
+    transparent 70%
+  );
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.hero:hover .hero-spot {
+  opacity: 1;
 }

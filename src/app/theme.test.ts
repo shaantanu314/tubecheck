@@ -49,6 +49,21 @@ describe("theme tokens", () => {
     expect(css).toContain("--color-glow: var(--glow)");
   });
 
+  it("has a text-safe gradient whose every stop is at least 3:1 on the background in both modes", () => {
+    const grab = (re: RegExp) => {
+      const m = css.match(re);
+      if (!m) throw new Error(`gradient not found: ${re}`);
+      return [...m[1].matchAll(/#[0-9a-fA-F]{6}/g)].map((x) => x[0]);
+    };
+    const lightStops = grab(/:root\s*\{[^}]*?--gradient-text:\s*linear-gradient\(([^)]*)\)/);
+    const darkStops = grab(/prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{[^}]*?--gradient-text:\s*linear-gradient\(([^)]*)\)/);
+    expect(lightStops.length).toBeGreaterThanOrEqual(2);
+    expect(darkStops.length).toBeGreaterThanOrEqual(2);
+    for (const s of lightStops) expect(contrast(s, light.background), `light ${s}`).toBeGreaterThanOrEqual(3);
+    for (const s of darkStops) expect(contrast(s, dark.background), `dark ${s}`).toBeGreaterThanOrEqual(3);
+    expect(css).toContain("--background-image-brand-text: var(--gradient-text)");
+  });
+
   it("uses a YouTube-style red primary on charcoal in dark mode", () => {
     const hue = (hex: string) => {
       const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
