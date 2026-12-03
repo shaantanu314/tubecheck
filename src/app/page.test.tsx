@@ -1,8 +1,20 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Home from "./page";
 
 afterEach(cleanup);
+
+// Render the static, reduced-motion version: jsdom can't run GSAP's CSS transforms (animation is tested per component).
+beforeEach(() => {
+  window.matchMedia = vi.fn().mockImplementation((q: string) => ({
+    matches: q.includes("reduce"),
+    media: q,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+  })) as never;
+});
 
 describe("landing page", () => {
   it("shows the headline, the 3 steps, privacy line, disclaimer and CTA", () => {
@@ -37,5 +49,17 @@ describe("landing page", () => {
     expect(screen.getByText("Is this official YouTube advice?")).toBeInTheDocument();
     expect(screen.getByText("Do you store my captions?")).toBeInTheDocument();
     expect(screen.getByText("Do I need to sign in?")).toBeInTheDocument();
+  });
+
+  it("opens and closes an FAQ item when its question is clicked", () => {
+    const { container } = render(<Home />);
+    const details = container.querySelector("#faq details") as HTMLDetailsElement;
+    const summary = details.querySelector("summary") as HTMLElement;
+    expect(details.open).toBe(false);
+    fireEvent.click(summary);
+    expect(details).toHaveAttribute("open");
+    expect(within(details).getByText(/not affiliated with YouTube/i)).toBeInTheDocument();
+    fireEvent.click(summary);
+    expect(details).not.toHaveAttribute("open");
   });
 });

@@ -81,6 +81,12 @@
   --color-glow: var(--glow);
   --background-image-brand: var(--gradient-brand);
   --background-image-brand-text: var(--gradient-text);
+  --animate-marquee: marquee 40s linear infinite;
+  @keyframes marquee {
+    to {
+      transform: translateX(-50%);
+    }
+  }
 }
 
 body {
@@ -136,4 +142,24 @@ body {
 }
 .hero:hover .hero-spot {
   opacity: 1;
+}
+
+/* FAQ: native <details> that opens smoothly where the browser supports animating to `auto` height. */
+.faq {
+  interpolate-size: allow-keywords;
+}
+.faq details::details-content {
+  block-size: 0;
+  overflow: clip;
+  transition:
+    block-size 0.35s ease,
+    content-visibility 0.35s allow-discrete;
+}
+.faq details[open]::details-content {
+  block-size: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .faq details::details-content {
+    transition: none;
+  }
 }

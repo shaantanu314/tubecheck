@@ -1,6 +1,9 @@
-import Link from "next/link";
+import { Bento } from "@/components/bento";
 import { Hero } from "@/components/hero";
-import { Workflow } from "@/components/workflow";
+import { HowItWorks } from "@/components/how-it-works";
+import { LandingMotion } from "@/components/landing-motion";
+import { MagneticLink } from "@/components/magnetic-link";
+import { Marquee } from "@/components/marquee";
 
 const steps = [
   {
@@ -56,33 +59,19 @@ export default function Home() {
     <>
       <Hero />
 
-      <section
-        id="how-it-works"
-        aria-labelledby="how-it-works-title"
-        className="mx-auto w-full max-w-6xl scroll-mt-24 px-5 py-14"
-      >
-        <h2 id="how-it-works-title" className="text-2xl font-semibold tracking-tight sm:text-3xl">
-          How it works
-        </h2>
-        <Workflow steps={steps} />
-      </section>
+      <HowItWorks steps={steps} />
+
+      <Marquee />
 
       <section
         id="what-we-look-at"
         aria-labelledby="what-we-look-at-title"
-        className="mx-auto w-full max-w-6xl scroll-mt-24 px-5 py-14"
+        className="mx-auto w-full max-w-6xl scroll-mt-24 px-5 py-20"
       >
-        <h2 id="what-we-look-at-title" className="text-2xl font-semibold tracking-tight sm:text-3xl">
+        <h2 id="what-we-look-at-title" data-reveal className="text-2xl font-bold tracking-tight sm:text-4xl">
           What we look at
         </h2>
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {signals.map((s) => (
-            <article key={s.title} className="rounded-xl border border-border bg-surface-muted p-5">
-              <h3 className="font-medium">{s.title}</h3>
-              <p className="mt-2 text-sm text-muted">{s.body}</p>
-            </article>
-          ))}
-        </div>
+        <Bento signals={signals} />
       </section>
 
       <section
@@ -90,16 +79,17 @@ export default function Home() {
         aria-labelledby="privacy-title"
         className="mx-auto w-full max-w-6xl scroll-mt-24 px-5 py-14"
       >
-        <div className="flex flex-col gap-3 rounded-2xl border border-border bg-accent-soft p-6 text-muted sm:p-8">
-          <h2 id="privacy-title" className="text-2xl font-semibold tracking-tight text-foreground">
+        <div data-reveal className="relative flex flex-col gap-4 overflow-hidden rounded-3xl border border-border bg-accent-soft p-8 text-muted sm:p-12">
+          <div aria-hidden className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-accent/25 blur-3xl" />
+          <h2 id="privacy-title" className="relative text-3xl font-bold tracking-tight text-foreground sm:text-5xl">
             Private by design
           </h2>
-          <p>
-            <strong className="font-medium text-accent-text">Privacy:</strong>{" "}
+          <p className="relative max-w-2xl text-lg">
+            <strong className="font-semibold text-accent-text">Privacy:</strong>{" "}
             caption files and Studio exports are read in your browser and never
             uploaded.
           </p>
-          <p>
+          <p className="relative max-w-2xl">
             Not affiliated with YouTube. A risk estimate, not YouTube&apos;s
             decision.
           </p>
@@ -111,12 +101,12 @@ export default function Home() {
         aria-labelledby="faq-title"
         className="mx-auto w-full max-w-3xl scroll-mt-24 px-5 py-14"
       >
-        <h2 id="faq-title" className="text-2xl font-semibold tracking-tight sm:text-3xl">
+        <h2 id="faq-title" className="text-2xl font-bold tracking-tight sm:text-4xl">
           Questions
         </h2>
-        <div className="mt-6 flex flex-col gap-3">
+        <div className="faq mt-6 flex flex-col gap-3">
           {faqs.map((f) => (
-            <details key={f.q} className="group rounded-xl border border-border bg-surface p-4">
+            <details key={f.q} className="group rounded-2xl border border-border bg-surface p-5 transition-colors open:border-primary/60 hover:border-primary/40">
               <summary className="cursor-pointer list-none font-medium marker:hidden [&::-webkit-details-marker]:hidden">
                 <span className="flex items-center justify-between gap-4">
                   {f.q}
@@ -129,19 +119,24 @@ export default function Home() {
         </div>
       </section>
 
-      <section aria-labelledby="cta-title" className="mx-auto w-full max-w-6xl px-5 pb-20 pt-6">
-        <div className="flex flex-col items-start gap-5 rounded-3xl bg-primary p-8 text-primary-foreground sm:items-center sm:p-12 sm:text-center">
-          <h2 id="cta-title" className="text-2xl font-semibold tracking-tight sm:text-4xl">
-            See your risk before YouTube does
+      <section aria-labelledby="cta-title" className="mx-auto w-full max-w-6xl px-5 pb-24 pt-10">
+        <div data-reveal className="relative flex flex-col items-start gap-8 overflow-hidden rounded-[2rem] border border-border bg-surface p-8 sm:items-center sm:p-16 sm:text-center">
+          <div aria-hidden className="pointer-events-none absolute inset-0 bg-brand opacity-[0.12]" />
+          <div aria-hidden className="pointer-events-none absolute -bottom-24 left-1/2 h-64 w-[36rem] -translate-x-1/2 rounded-full bg-glow/30 blur-3xl" />
+          <h2 id="cta-title" className="relative text-balance text-4xl font-bold leading-[1.05] tracking-tight sm:text-6xl lg:text-7xl">
+            See your risk{" "}
+            <span className="bg-brand-text bg-clip-text text-transparent">before YouTube does</span>
           </h2>
-          <Link
+          <MagneticLink
             href="/check"
-            className="inline-flex h-12 w-full items-center justify-center rounded-full bg-background px-7 font-medium text-foreground transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:w-auto"
+            className="relative inline-flex h-14 w-full items-center justify-center rounded-full bg-primary px-9 text-lg font-semibold text-primary-foreground shadow-xl shadow-glow/30 transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:w-auto"
           >
             Check my channel
-          </Link>
+          </MagneticLink>
         </div>
       </section>
+
+      <LandingMotion />
     </>
   );
 }
