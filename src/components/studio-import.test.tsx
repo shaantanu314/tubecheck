@@ -43,7 +43,10 @@ describe("StudioImport", () => {
 
     await waitFor(() => expect(screen.getByText(/2 of 2 rows matched to a video/)).toBeTruthy());
     expect(screen.getByText(/Ignored columns: Weird column/)).toBeTruthy();
-    const last = onMetrics.mock.calls.at(-1)![0] as { videoId: string; watchShare: number }[];
+    // The metrics are passed up from an effect that runs after the "matched" text appears, so wait for them.
+    const lastMetrics = () => onMetrics.mock.calls.at(-1)?.[0] as { videoId: string; watchShare: number }[] | undefined;
+    await waitFor(() => expect(lastMetrics()?.length).toBe(2));
+    const last = lastMetrics()!;
     expect(last.find((m) => m.videoId === "dQw4w9WgXcQ")!.watchShare).toBeCloseTo(75, 6);
     expect(last.find((m) => m.videoId === "abcdefghijk")!.watchShare).toBeCloseTo(25, 6);
 

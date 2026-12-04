@@ -55,6 +55,18 @@ export async function createIndexes(db: Db): Promise<void> {
     db.collection("rate_limits").createIndexes([
       { key: { expiresAt: 1 }, name: "expiresAt_ttl", expireAfterSeconds: 0 },
     ]),
+    // Better Auth's collections (names are its defaults). One account per email, one row per session token,
+    // and expired sessions are removed by MongoDB itself.
+    db.collection("user").createIndexes([{ key: { email: 1 }, name: "email_unique", unique: true }]),
+    db.collection("session").createIndexes([
+      { key: { token: 1 }, name: "token_unique", unique: true },
+      { key: { userId: 1 }, name: "userId_lookup" },
+      { key: { expiresAt: 1 }, name: "expiresAt_ttl", expireAfterSeconds: 0 },
+    ]),
+    db.collection("account").createIndexes([
+      { key: { userId: 1 }, name: "userId_lookup" },
+      { key: { providerId: 1, accountId: 1 }, name: "provider_account_unique", unique: true },
+    ]),
   ]);
 }
 

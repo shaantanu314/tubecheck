@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { AuthMenu, AuthMobileLinks } from "./auth-menu";
 import { Logo } from "./logo";
 
 export const navLinks = [
@@ -42,6 +43,7 @@ export function SiteHeader() {
                 {l.label}
               </Link>
             ))}
+            <AuthMenu />
             <Link
               href="/check"
               className="ml-2 inline-flex h-10 items-center rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
@@ -76,6 +78,7 @@ export function SiteHeader() {
                 {l.label}
               </Link>
             ))}
+            <AuthMobileLinks onNavigate={() => setOpen(false)} />
             <Link
               href="/check"
               onClick={() => setOpen(false)}

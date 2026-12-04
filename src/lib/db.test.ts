@@ -20,5 +20,13 @@ describe.skipIf(!process.env.MONGODB_URI_TEST)("db indexes", () => {
 
     const limits = await db.collection("rate_limits").indexes();
     expect(limits.find((i) => i.name === "expiresAt_ttl")?.expireAfterSeconds).toBe(0);
+
+    const users = await db.collection("user").indexes();
+    expect(users.find((i) => i.name === "email_unique")?.unique).toBe(true);
+    const sessions = await db.collection("session").indexes();
+    expect(sessions.find((i) => i.name === "token_unique")?.unique).toBe(true);
+    expect(sessions.find((i) => i.name === "expiresAt_ttl")?.expireAfterSeconds).toBe(0);
+    const accounts = await db.collection("account").indexes();
+    expect(accounts.find((i) => i.name === "provider_account_unique")?.unique).toBe(true);
   });
 });
