@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { buildReportMarkdown, DISCLAIMER, filterRows, reportFileName, reportRows, reviewerRows } from "./report";
+import {
+  buildReportMarkdown,
+  DISCLAIMER,
+  estimateText,
+  filterRows,
+  fixFirstText,
+  levelRangesText,
+  reportFileName,
+  reportRows,
+  reviewerRows,
+} from "./report";
 import type { RiskResult } from "./risk";
 import { result, uploads } from "@/test/reportFixture";
 
@@ -42,6 +52,25 @@ describe("buildReportMarkdown", () => {
     expect(md).toContain("No issues found for this video.");
   });
 
+  it("explains the score, lists the steps in order and what to keep avoiding", () => {
+    expect(md).toContain("### How the score is made");
+    expect(md).toContain("Levels: Low 0–29, Medium 30–54, High 55–100.");
+    expect(md).toContain("| Title template | 25 | 1 of 3 checked |");
+    expect(md).toContain("## What to do, in order");
+    expect(md).toContain("1. **Many titles follow the same template** (1 video).");
+    expect(md).toContain("   - Start with: [Top 10 \\[facts\\] you didn't know](https://www.youtube.com/watch?v=vid00000001)");
+    expect(md).toContain("   - Overall score after this step: about 56 → 20 (Low)");
+    expect(md).toContain("## Keep avoiding");
+    expect(md).toContain("- Don't build more than 2 titles from the same template");
+  });
+
+  it("shows each video's breakdown and what to fix first", () => {
+    expect(md).toContain("Why this score:");
+    expect(md).toContain("- Title template: 72 of 100 points, fired");
+    expect(md).toContain("- Repeated script: no data (Add caption files for this video.)");
+    expect(md).toContain("Fix Title template first: could drop from High 72 to about Low 0.");
+  });
+
   it("shows the disclaimer at the top and the bottom", () => {
     expect(md.split(DISCLAIMER)).toHaveLength(3);
     expect(DISCLAIMER).toBe(
@@ -57,6 +86,33 @@ describe("buildReportMarkdown", () => {
     });
     expect(empty).toContain("No widespread issues found.");
     expect(empty).toContain("No videos picked.");
+  });
+
+  it("says so when there is nothing to fix or avoid", () => {
+    const clean = buildReportMarkdown({
+      channelTitle: "X",
+      uploads,
+      result: { videos: [result.videos[2]], summary: { ...result.summary, plan: [], avoid: [] } },
+    });
+    expect(clean).toContain("Nothing to fix: no signal added to any score.");
+    expect(clean).toContain("Nothing flagged. Keep titles, descriptions and lengths varied.");
+  });
+});
+
+describe("report text helpers", () => {
+  it("formats level ranges and estimates", () => {
+    expect(levelRangesText(result.summary.levels)).toBe("Low 0–29, Medium 30–54, High 55–100");
+    expect(estimateText(41, { scoreAfter: 22, levelAfter: "low" })).toBe("about 41 → 22 (Low)");
+  });
+
+  it("writes the fix-first sentence, joining several signals", () => {
+    const v = result.videos[0];
+    expect(fixFirstText(v)).toBe("Fix Title template first: could drop from High 72 to about Low 0.");
+    const two = { ...v, plan: { ...v.plan, fixFirst: ["titleTemplate", "uploadBurst"] as const } };
+    expect(fixFirstText({ ...two, plan: { ...two.plan, fixFirst: [...two.plan.fixFirst] } })).toContain(
+      "Fix Title template and Upload burst first",
+    );
+    expect(fixFirstText(result.videos[1])).toBe("");
   });
 });
 

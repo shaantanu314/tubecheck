@@ -42,6 +42,40 @@ describe("ReportView", () => {
     expect(within(items[0]).getByText("Rewrite the title.")).toBeInTheDocument();
   });
 
+  it("explains the score, shows the plan with links and the avoid list", () => {
+    render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} />);
+    const summary = within(screen.getByRole("region", { name: "Summary" }));
+    expect(summary.getByText(/average of the 2 videos a reviewer is most likely to open first/)).toBeInTheDocument();
+    expect(summary.getByText("Levels: Low 0–29, Medium 30–54, High 55–100.")).toBeInTheDocument();
+    expect(summary.getByText(/weight 25 · flagged on 1 of 3 checked/)).toBeInTheDocument();
+
+    const plan = within(screen.getByRole("heading", { name: "What to do, in order" }).closest("section")!);
+    expect(plan.getByText(/Many titles follow the same template \(1 video\)/)).toBeInTheDocument();
+    expect(plan.getByRole("link", { name: /Top 10 \[facts\] you didn't know/ })).toHaveAttribute(
+      "href",
+      "https://www.youtube.com/watch?v=vid00000001",
+    );
+    expect(plan.getByText("Overall score after this step: about 56 → 20 (Low)")).toBeInTheDocument();
+
+    const avoid = within(screen.getByRole("heading", { name: "Keep avoiding" }).closest("section")!);
+    expect(avoid.getByText(/Don't build more than 2 titles from the same template/)).toBeInTheDocument();
+  });
+
+  it("shows a 'Why this score' breakdown and the fix-first line on each video, with text as well as colour", () => {
+    render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} />);
+    const items = ranked().getAllByRole("listitem", { hidden: false }).filter((li) => li.querySelector("details"));
+    const first = within(items[0]);
+    expect(first.getByRole("table", { name: "Why this score (72 out of 100)" })).toBeInTheDocument();
+    const rows = first.getAllByRole("row");
+    expect(rows).toHaveLength(7); // header + six signals
+    expect(within(rows[1]).getByText(/Fired/)).toBeInTheDocument();
+    expect(within(rows[1]).getByText("72 / 100")).toBeInTheDocument();
+    expect(within(rows[4]).getByText(/No data/)).toBeInTheDocument();
+    expect(within(rows[4]).getByText("Add caption files for this video.")).toBeInTheDocument();
+    expect(within(rows[4]).getByText("n/a")).toBeInTheDocument();
+    expect(first.getByText("Fix Title template first: could drop from High 72 to about Low 0.")).toBeInTheDocument();
+  });
+
   it("filters by risk and by format", () => {
     render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} />);
     const count = () => ranked().getAllByRole("link").length;
@@ -103,6 +137,8 @@ describe("ReportView", () => {
     await waitFor(() => expect(text).toContain("## Summary"));
     expect(text).toContain("**Overall level:** High (56/100)");
     expect(text).toContain("Top 10");
+    expect(text).toContain("## What to do, in order");
+    expect(text).toContain("Why this score:");
     expect(text).toContain("Not affiliated with YouTube; not a monetization decision.");
     expect(f).not.toHaveBeenCalled();
   });
@@ -112,10 +148,11 @@ describe("ReportView", () => {
       <ReportView
         channelTitle="Quiet"
         uploads={uploads}
-        result={{ videos: [result.videos[2]], summary: { ...result.summary, topIssues: [] } }}
+        result={{ videos: [result.videos[2]], summary: { ...result.summary, topIssues: [], plan: [], avoid: [] } }}
       />,
     );
     expect(screen.getByText("No widespread issues found.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing to fix: no signal added to any score.")).toBeInTheDocument();
     expect(screen.getByText("No videos picked.")).toBeInTheDocument();
     expect(screen.getByText("No issues found")).toBeInTheDocument();
   });

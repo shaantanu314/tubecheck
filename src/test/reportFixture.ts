@@ -1,4 +1,4 @@
-import type { RiskResult } from "@/lib/risk";
+import type { RiskResult, SignalBreakdown, SignalId, VideoPlan } from "@/lib/risk";
 import type { Upload } from "@/lib/youtube";
 
 export const uploads: Upload[] = [
@@ -34,6 +34,30 @@ export const uploads: Upload[] = [
   },
 ];
 
+const LABELS: Record<SignalId, string> = {
+  titleTemplate: "Title template",
+  descriptionBoilerplate: "Description boilerplate",
+  durationUniformity: "Same-length videos",
+  transcriptDuplicate: "Repeated script",
+  lowNarration: "Low narration",
+  uploadBurst: "Upload burst",
+};
+
+/** Only the title-template signal had data; it added `points` of the possible 100. */
+function breakdown(points: number, fired: boolean): SignalBreakdown[] {
+  return (Object.keys(LABELS) as SignalId[]).map((signal) =>
+    signal === "titleTemplate"
+      ? { signal, label: LABELS[signal], status: fired ? "fired" : "clear", points, maxPoints: 100 }
+      : { signal, label: LABELS[signal], status: "no-data", points: 0, maxPoints: 0, unlockedBy: "Add caption files for this video." },
+  );
+}
+
+const planOf = (fixFirst: SignalId[], scoreAfter: number, levelAfter: VideoPlan["levelAfter"]): VideoPlan => ({
+  fixFirst,
+  scoreAfter,
+  levelAfter,
+});
+
 // Hand-written fixture, already in the riskiest-first order scoreChannel returns.
 export const result: RiskResult = {
   videos: [
@@ -44,16 +68,58 @@ export const result: RiskResult = {
       reasons: [
         { signal: "titleTemplate", strength: 0.9, message: "5 videos on this channel share this title template.", fix: "Rewrite the title." },
       ],
+      breakdown: breakdown(72, true),
+      plan: planOf(["titleTemplate"], 0, "low"),
       inReviewerSet: true,
       reviewerReasons: ["most viewed"],
     },
-    { videoId: "vid00000002", score: 40, level: "medium", reasons: [], inReviewerSet: true, reviewerReasons: ["newest"] },
-    { videoId: "vid00000003", score: 5, level: "low", reasons: [], inReviewerSet: false, reviewerReasons: [] },
+    {
+      videoId: "vid00000002",
+      score: 40,
+      level: "medium",
+      reasons: [],
+      breakdown: breakdown(0, false),
+      plan: planOf([], 40, "medium"),
+      inReviewerSet: true,
+      reviewerReasons: ["newest"],
+    },
+    {
+      videoId: "vid00000003",
+      score: 5,
+      level: "low",
+      reasons: [],
+      breakdown: breakdown(0, false),
+      plan: planOf([], 5, "low"),
+      inReviewerSet: false,
+      reviewerReasons: [],
+    },
   ],
   summary: {
     overallLevel: "high",
     overallScore: 56,
     topIssues: ["Many titles follow the same template (3 of 3 videos)."],
+    levels: [
+      { level: "low", from: 0, to: 29 },
+      { level: "medium", from: 30, to: 54 },
+      { level: "high", from: 55, to: 100 },
+    ],
+    scoreExplanation:
+      "Each video gets 0–100 from the signals we could check. The overall score is the average of the 2 videos a reviewer is most likely to open first.",
+    signalBreakdown: [
+      { signal: "titleTemplate", label: "Title template", weight: 25, videosFired: 1, videosChecked: 3, averageStrength: 0.9 },
+    ],
+    plan: [
+      {
+        signal: "titleTemplate",
+        headline: "Many titles follow the same template",
+        action: "Rewrite the title so it describes this episode, not the series template.",
+        videosAffected: 1,
+        startWith: ["vid00000001"],
+        scoreAfter: 20,
+        levelAfter: "low",
+      },
+    ],
+    avoid: [{ signal: "titleTemplate", text: "Don't build more than 2 titles from the same template; make each title describe that video's own topic." }],
     inputsUsed: ["uploads", "captions"],
     inputsNote: "Based on public upload data, caption files. Add a Studio export for a more accurate result.",
   },

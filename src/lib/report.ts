@@ -2,7 +2,7 @@
  * Report helpers for Tube Check: joins risk results to uploads, filters them and builds the Markdown export.
  * Pure TypeScript with no Node, DB or network imports, so it runs in the browser and nothing leaves the device.
  */
-import type { Level, RiskResult, VideoRisk } from "./risk";
+import type { Level, PlanStep, RiskResult, SignalBreakdown, VideoRisk } from "./risk";
 import type { Upload } from "./youtube";
 
 export const DISCLAIMER =
@@ -20,6 +20,31 @@ export const INPUT_LABEL = {
   captions: "caption files",
   studio: "Studio export",
 } as const;
+
+export const STATUS_LABEL: Record<SignalBreakdown["status"], string> = {
+  fired: "Fired",
+  clear: "Clear",
+  "no-data": "No data",
+};
+
+/** "Low 0–29, Medium 30–54, High 55–100". */
+export function levelRangesText(levels: RiskResult["summary"]["levels"]): string {
+  return levels.map((l) => `${LEVEL_LABEL[l.level]} ${l.from}–${l.to}`).join(", ");
+}
+
+/** "about 41 → 22 (Low)". */
+export function estimateText(before: number, step: Pick<PlanStep, "scoreAfter" | "levelAfter">): string {
+  return `about ${before} → ${step.scoreAfter} (${LEVEL_LABEL[step.levelAfter]})`;
+}
+
+/** "Fix Title template and Repeated script first: could drop from High 61 to about Low 24." Empty when nothing fired. */
+export function fixFirstText(risk: VideoRisk): string {
+  const { fixFirst, scoreAfter, levelAfter } = risk.plan;
+  if (fixFirst.length === 0) return "";
+  const labels = fixFirst.map((id) => risk.breakdown.find((b) => b.signal === id)?.label ?? id);
+  const list = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}` : labels[0];
+  return `Fix ${list} first: could drop from ${LEVEL_LABEL[risk.level]} ${risk.score} to about ${LEVEL_LABEL[levelAfter]} ${scoreAfter}.`;
+}
 
 export function videoUrl(videoId: string): string {
   return `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
@@ -81,9 +106,38 @@ export function buildReportMarkdown(args: {
   lines.push(`- **Inputs used:** ${summary.inputsUsed.map((i) => INPUT_LABEL[i]).join(", ")}`);
   lines.push(`- **Videos checked:** ${rows.length}`);
   lines.push("", summary.inputsNote, "");
+  lines.push("### How the score is made", "");
+  lines.push(summary.scoreExplanation, "", `Levels: ${levelRangesText(summary.levels)}.`, "");
+  lines.push("| Signal | Weight | Videos flagged |", "| --- | --- | --- |");
+  for (const sig of summary.signalBreakdown) {
+    lines.push(`| ${sig.label} | ${sig.weight} | ${sig.videosFired} of ${sig.videosChecked} checked |`);
+  }
+  lines.push("");
   lines.push("### Top issues", "");
   if (summary.topIssues.length === 0) lines.push("No widespread issues found.");
   else summary.topIssues.forEach((t, i) => lines.push(`${i + 1}. ${t}`));
+  lines.push("");
+
+  lines.push("## What to do, in order", "");
+  const byId = new Map(uploads.map((u) => [u.videoId, u]));
+  if (summary.plan.length === 0) lines.push("Nothing to fix: no signal added to any score.");
+  summary.plan.forEach((step, i) => {
+    const start = step.startWith
+      .map((id) => byId.get(id))
+      .filter((u): u is Upload => !!u)
+      .map((u) => `[${escapeMd(u.title)}](${videoUrl(u.videoId)})`)
+      .join(", ");
+    lines.push(
+      `${i + 1}. **${step.headline}** (${step.videosAffected} video${step.videosAffected === 1 ? "" : "s"}). ${step.action}`,
+    );
+    if (start) lines.push(`   - Start with: ${start}`);
+    lines.push(`   - Overall score after this step: ${estimateText(summary.overallScore, step)}`);
+  });
+  lines.push("");
+
+  lines.push("## Keep avoiding", "");
+  if (summary.avoid.length === 0) lines.push("Nothing flagged. Keep titles, descriptions and lengths varied.");
+  for (const a of summary.avoid) lines.push(`- ${a.text}`);
   lines.push("");
 
   lines.push("## Reviewer is likely to look at these first", "");
@@ -98,6 +152,15 @@ export function buildReportMarkdown(args: {
   rows.forEach((r, i) => {
     lines.push(`### ${i + 1}. ${videoLine(r)}`, "");
     lines.push(`Score ${r.risk.score}/100 (${LEVEL_LABEL[r.risk.level]})${r.upload.isShort ? ", Short" : ""}`, "");
+    lines.push("Why this score:", "");
+    for (const b of r.risk.breakdown) {
+      const detail =
+        b.status === "no-data" ? `no data${b.unlockedBy ? ` (${b.unlockedBy})` : ""}` : `${b.points} of ${b.maxPoints} points, ${b.status}`;
+      lines.push(`- ${b.label}: ${detail}`);
+    }
+    lines.push("");
+    const fix = fixFirstText(r.risk);
+    if (fix) lines.push(fix, "");
     if (r.risk.reasons.length === 0) lines.push("No issues found for this video.", "");
     for (const reason of r.risk.reasons) {
       lines.push(`- ${reason.message}`, `  - Fix: ${reason.fix}`);

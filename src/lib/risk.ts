@@ -80,15 +80,72 @@ export type Reason = {
   fix: string;
 };
 
+export type SignalStatus = "fired" | "clear" | "no-data";
+
+/** What one signal did to one video's score. All six signals appear for every video. */
+export type SignalBreakdown = {
+  signal: SignalId;
+  /** Plain-English name, e.g. "Title template". */
+  label: string;
+  status: SignalStatus;
+  /** Points this signal added to the 0..100 score. Integers; they sum exactly to the video's score. */
+  points: number;
+  /** Points it could add, given which signals had data for this video. Zero for "no-data". */
+  maxPoints: number;
+  /** For "no-data": what would let us check it. */
+  unlockedBy?: string;
+};
+
+/** The first fixes to make on one video, and the score that would result. */
+export type VideoPlan = {
+  /** Signals to fix first, biggest score reduction first (at most 3). Empty when nothing fired. */
+  fixFirst: SignalId[];
+  /** Estimated score once those are fixed. */
+  scoreAfter: number;
+  levelAfter: Level;
+};
+
 export type VideoRisk = {
   videoId: string;
   /** 0..100 */
   score: number;
   level: Level;
   reasons: Reason[];
+  breakdown: SignalBreakdown[];
+  plan: VideoPlan;
   inReviewerSet: boolean;
   reviewerReasons: string[];
 };
+
+export type LevelRange = { level: Level; from: number; to: number };
+
+/** How a signal behaved across the whole channel. */
+export type ChannelSignal = {
+  signal: SignalId;
+  label: string;
+  weight: number;
+  /** Videos where the signal fired / videos where it had data to check. */
+  videosFired: number;
+  videosChecked: number;
+  /** Mean strength (0..1) over the videos where it fired. */
+  averageStrength: number;
+};
+
+/** One step of the channel's to-do list. */
+export type PlanStep = {
+  signal: SignalId;
+  headline: string;
+  action: string;
+  /** Videos where this signal fired. */
+  videosAffected: number;
+  /** Where to start: the videos it costs most (video IDs, at most 3, highest points first). */
+  startWith: string[];
+  /** Estimated overall score once this step and all steps above it are done. */
+  scoreAfter: number;
+  levelAfter: Level;
+};
+
+export type AvoidItem = { signal: SignalId; text: string };
 
 export type ChannelSummary = {
   overallLevel: Level;
@@ -96,6 +153,16 @@ export type ChannelSummary = {
   overallScore: number;
   /** Plain-English headline per most widespread signal, at most 3. */
   topIssues: string[];
+  /** The score ranges of each level, read from RISK_CONFIG.levels. */
+  levels: LevelRange[];
+  /** One sentence on how the overall score is made. */
+  scoreExplanation: string;
+  /** Every signal, with what it did across the channel. */
+  signalBreakdown: ChannelSignal[];
+  /** Ordered to-do list: biggest estimated score drop first, at most 5 steps. */
+  plan: PlanStep[];
+  /** Forward-looking guardrails for each signal that fired anywhere. */
+  avoid: AvoidItem[];
   inputsUsed: ("uploads" | "captions" | "studio")[];
   /** One sentence saying which inputs were used and what was left out. */
   inputsNote: string;
@@ -113,28 +180,34 @@ export type RiskInput = {
 // Plain-English text per signal
 // ---------------------------------------------------------------------------
 
-const TEXT: Record<SignalId, { headline: string; fix: string }> = {
+const TEXT: Record<SignalId, { label: string; headline: string; fix: string }> = {
   titleTemplate: {
+    label: "Title template",
     headline: "Many titles follow the same template",
     fix: "Rewrite the title so it describes this episode, not the series template.",
   },
   descriptionBoilerplate: {
+    label: "Description boilerplate",
     headline: "Descriptions are mostly the same text on every video",
     fix: "Add a few original sentences about what is in this video and move the repeated links lower down.",
   },
   durationUniformity: {
+    label: "Same-length videos",
     headline: "Most videos are almost exactly the same length",
     fix: "Let each video run as long as its content needs; avoid padding or trimming to hit a fixed length.",
   },
   transcriptDuplicate: {
+    label: "Repeated script",
     headline: "Some videos share almost the same script",
     fix: "Record fresh commentary for this video, or merge it with the video it duplicates.",
   },
   lowNarration: {
+    label: "Low narration",
     headline: "Some long videos have very little spoken commentary",
     fix: "Add original narration or on-screen commentary that explains, reacts to or teaches something.",
   },
   uploadBurst: {
+    label: "Upload burst",
     headline: "Many videos were uploaded on the same day",
     fix: "Spread uploads out, and unlist or remove low-effort filler instead of publishing it in bulk.",
   },
@@ -210,6 +283,126 @@ function levelOf(score: number): Level {
   return score >= RISK_CONFIG.levels.high ? "high" : score >= RISK_CONFIG.levels.medium ? "medium" : "low";
 }
 
+const SIGNAL_ORDER = Object.keys(RISK_CONFIG.weights) as SignalId[];
+
+/**
+ * Splits `total` into whole numbers that follow `exact` as closely as possible and sum to exactly `total`
+ * (largest-remainder method). No entry exceeds its cap.
+ */
+function allocate(exact: readonly number[], total: number, caps: readonly number[]): number[] {
+  const out = exact.map((x, i) => Math.min(Math.floor(x + 1e-9), caps[i]));
+  let left = total - out.reduce((a, b) => a + b, 0);
+  const order = exact
+    .map((x, i) => ({ i, frac: x - Math.floor(x + 1e-9) }))
+    .sort((a, b) => b.frac - a.frac || a.i - b.i);
+  while (left > 0) {
+    let moved = false;
+    for (const { i } of order) {
+      if (left <= 0) break;
+      if (out[i] < caps[i]) {
+        out[i]++;
+        left--;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  return out;
+}
+
+/**
+ * Whole-number points and maxima for one video's breakdown.
+ *
+ * `exactMax[k]` is what signal k could add (0 when it had no data) and `exactPoints[k]` what it did add
+ * (0 unless it fired); both are on the 0..100 scale and `exactPoints[k] <= exactMax[k]`.
+ * Guarantees, whenever `score` is the rounded sum of `exactPoints`:
+ *  - only fired signals get points, and they sum to exactly `score`;
+ *  - `points[k] <= maxima[k]` for every signal;
+ *  - maxima sum to 100 when any signal had data. Where rounding makes that impossible with the other rules,
+ *    maxima are nudged by one point on signals that have room, never below their points.
+ */
+export function allocateBreakdown(
+  exactMax: readonly number[],
+  exactPoints: readonly number[],
+  score: number,
+): { points: number[]; maxima: number[] } {
+  const fired = exactPoints.map((x) => x > 0);
+  // A fired signal may round up to the ceiling of its maximum; clear and no-data signals get nothing.
+  const pointCaps = exactMax.map((m, k) => (fired[k] ? Math.ceil(m - 1e-9) : 0));
+  const points = allocate(exactPoints, score, pointCaps);
+
+  const available = exactMax.map((m) => m > 0);
+  const target = available.some(Boolean) ? 100 : 0;
+  const maxima = exactMax.map((m, k) => Math.max(Math.floor(m + 1e-9), points[k]));
+  let diff = target - maxima.reduce((a, b) => a + b, 0);
+  // Too few: hand out units by largest remainder. Too many: take them from signals that still have room.
+  const byRemainder = exactMax
+    .map((m, k) => ({ k, frac: m - Math.floor(m + 1e-9) }))
+    .filter((e) => available[e.k])
+    .sort((a, b) => b.frac - a.frac || a.k - b.k);
+  while (diff > 0 && byRemainder.length > 0) {
+    for (const { k } of byRemainder) {
+      if (diff <= 0) break;
+      maxima[k]++;
+      diff--;
+    }
+  }
+  while (diff < 0) {
+    let best = -1;
+    for (let k = 0; k < maxima.length; k++) {
+      if (maxima[k] > points[k] && (best < 0 || maxima[k] - exactMax[k] > maxima[best] - exactMax[best])) best = k;
+    }
+    if (best < 0) break;
+    maxima[best]--;
+    diff++;
+  }
+  return { points, maxima };
+}
+
+/** Why a signal had nothing to check for one video, and what would change that. */
+function missingDataHint(
+  id: SignalId,
+  ctx: { uploadCount: number; durationKnown: boolean; durationUploads: number; cap: CaptionMetrics | undefined; longEnough: boolean },
+): string {
+  const { minUploads } = RISK_CONFIG.duration;
+  const { minDurationSec } = RISK_CONFIG.lowNarration;
+  switch (id) {
+    case "descriptionBoilerplate":
+      return "Needs at least 2 videos on the channel to compare descriptions.";
+    case "durationUniformity":
+      return ctx.durationUploads < minUploads
+        ? `Needs at least ${minUploads} videos with a known length.`
+        : "This video's length isn't known.";
+    case "transcriptDuplicate":
+      return ctx.cap ? "Add caption files for at least one more video to compare against." : "Add caption files for this video and others.";
+    case "lowNarration":
+      if (!ctx.cap) return "Add a caption file for this video.";
+      if (!ctx.longEnough) return `Only checked on videos longer than ${Math.round(minDurationSec / 60)} minutes.`;
+      return "The caption file doesn't give a usable speaking rate.";
+    default:
+      return "Not enough data to check this.";
+  }
+}
+
+/** Forward-looking guardrail per signal; every number is read from RISK_CONFIG so text and thresholds can't drift. */
+export function avoidText(id: SignalId): string {
+  const c = RISK_CONFIG;
+  switch (id) {
+    case "titleTemplate":
+      return `Don't build more than ${c.titleTemplateMinGroup - 1} titles from the same template; make each title describe that video's own topic.`;
+    case "descriptionBoilerplate":
+      return `Keep repeated lines (links, socials, sponsor text) under ${pct(c.boilerplate.from)}% of any description, and write the first lines fresh for each video.`;
+    case "durationUniformity":
+      return `Don't pad or trim videos to one fixed running time; we flag channels where most videos sit within ±${pct(c.duration.tolerance)}% of the same length.`;
+    case "transcriptDuplicate":
+      return `Don't reuse a script: keep any two transcripts below ${pct(c.transcriptNeighbourMin)}% similar.`;
+    case "lowNarration":
+      return `On videos longer than ${Math.round(c.lowNarration.minDurationSec / 60)} minutes, keep at least ${c.lowNarration.maxWordsPerMinute} spoken words per minute of commentary.`;
+    case "uploadBurst":
+      return `Don't upload more than ${c.burst.minUploads - 1} videos in 24 hours.`;
+  }
+}
+
 /** Orders by `key` descending, ties broken by video ID so results never depend on input order. */
 function topBy(
   uploads: readonly Upload[],
@@ -241,6 +434,9 @@ export function scoreChannel(input: RiskInput): RiskResult {
   const boiler = boilerplateShare(uploads.map((u) => u.description));
   const duration = channelDurationUniformity(uploads);
   const bursts = burstCounts(uploads);
+  const durationUploads = uploads.filter((u) => u.durationSec > 0).length;
+  /** Unrounded numbers behind each video's score, for the channel plan. */
+  const calcs = new Map<string, { exactPoints: Map<SignalId, number>; got: number; total: number }>();
 
   const videos: VideoRisk[] = uploads.map((u, i) => {
     const fired = new Map<SignalId, Fired>();
@@ -320,7 +516,51 @@ export function scoreChannel(input: RiskInput): RiskResult {
     reasons.sort((a, b) => W[b.signal] * b.strength - W[a.signal] * a.strength || (a.signal < b.signal ? -1 : 1));
     const score = total > 0 ? Math.round((got / total) * 100) : 0;
 
-    return { videoId: u.videoId, score, level: levelOf(score), reasons, inReviewerSet: false, reviewerReasons: [] };
+    // Exact points each fired signal added on the 0..100 scale (they sum to got / total * 100).
+    const exactPoints = new Map<SignalId, number>();
+    for (const [id, f] of fired) exactPoints.set(id, total > 0 ? ((W[id] * f.strength) / total) * 100 : 0);
+    calcs.set(u.videoId, { exactPoints, got, total });
+
+    // Whole-number breakdown: points sum to the score (fired signals only), maxima sum to 100, points <= maxima.
+    const { points, maxima } = allocateBreakdown(
+      SIGNAL_ORDER.map((id) => (available.has(id) && total > 0 ? (W[id] / total) * 100 : 0)),
+      SIGNAL_ORDER.map((id) => exactPoints.get(id) ?? 0),
+      score,
+    );
+    const hintCtx = {
+      uploadCount: uploads.length,
+      durationKnown: u.durationSec > 0,
+      durationUploads: durationUploads,
+      cap,
+      longEnough: u.durationSec > RISK_CONFIG.lowNarration.minDurationSec,
+    };
+    const breakdown: SignalBreakdown[] = SIGNAL_ORDER.map((id, k) => {
+      const status: SignalStatus = !available.has(id) ? "no-data" : fired.has(id) ? "fired" : "clear";
+      return {
+        signal: id,
+        label: TEXT[id].label,
+        status,
+        points: points[k],
+        maxPoints: maxima[k],
+        ...(status === "no-data" ? { unlockedBy: missingDataHint(id, hintCtx) } : {}),
+      };
+    });
+
+    // Fix first: the biggest contributors, until the video would drop below "medium" (at most 3).
+    const ranked = [...exactPoints.entries()].sort(
+      (a, b) => b[1] - a[1] || SIGNAL_ORDER.indexOf(a[0]) - SIGNAL_ORDER.indexOf(b[0]),
+    );
+    const fixFirst: SignalId[] = [];
+    let remaining = (got / (total || 1)) * 100;
+    for (const [id, pts] of ranked) {
+      if (fixFirst.length >= 3 || (fixFirst.length > 0 && remaining < RISK_CONFIG.levels.medium)) break;
+      fixFirst.push(id);
+      remaining -= pts;
+    }
+    const scoreAfter = Math.max(0, Math.round(remaining));
+    const plan: VideoPlan = { fixFirst, scoreAfter: fixFirst.length ? scoreAfter : score, levelAfter: levelOf(fixFirst.length ? scoreAfter : score) };
+
+    return { videoId: u.videoId, score, level: levelOf(score), reasons, breakdown, plan, inReviewerSet: false, reviewerReasons: [] };
   });
 
   // Reviewer set: what a human reviewer is most likely to open first.
@@ -356,8 +596,88 @@ export function scoreChannel(input: RiskInput): RiskResult {
     .slice(0, 3)
     .map(([id, count]) => `${TEXT[id].headline} (${count} of ${videos.length} videos).`);
 
+  const { medium, high } = RISK_CONFIG.levels;
+  const levels: LevelRange[] = [
+    { level: "low", from: 0, to: medium - 1 },
+    { level: "medium", from: medium, to: high - 1 },
+    { level: "high", from: high, to: 100 },
+  ];
+  const scoreExplanation =
+    reviewed.length > 0
+      ? `Each video gets 0–100 from the signals we could check. The overall score is the average of the ${reviewed.length} video${reviewed.length === 1 ? "" : "s"} a reviewer is most likely to open first.`
+      : `Each video gets 0–100 from the signals we could check. The overall score is the average of all ${videos.length} video${videos.length === 1 ? "" : "s"}.`;
+
+  const signalBreakdown: ChannelSignal[] = SIGNAL_ORDER.map((id) => {
+    let fired = 0;
+    let checked = 0;
+    let strength = 0;
+    for (const v of videos) {
+      const b = v.breakdown.find((x) => x.signal === id)!;
+      if (b.status !== "no-data") checked++;
+      if (b.status === "fired") {
+        fired++;
+        strength += v.reasons.find((r) => r.signal === id)!.strength;
+      }
+    }
+    return {
+      signal: id,
+      label: TEXT[id].label,
+      weight: W[id],
+      videosFired: fired,
+      videosChecked: checked,
+      averageStrength: fired ? strength / fired : 0,
+    };
+  });
+
+  // Plan: steps ordered by how much each lowers the overall score, with the running estimate after each.
+  const exactOf = (v: VideoRisk, id: SignalId) => calcs.get(v.videoId)?.exactPoints.get(id) ?? 0;
+  const gain = (id: SignalId) => basis.reduce((a, v) => a + exactOf(v, id), 0);
+  const stepSignals = SIGNAL_ORDER.filter((id) => gain(id) > 0).sort(
+    (a, b) => gain(b) - gain(a) || SIGNAL_ORDER.indexOf(a) - SIGNAL_ORDER.indexOf(b),
+  );
+  const done = new Set<SignalId>();
+  const plan: PlanStep[] = stepSignals.slice(0, 5).map((id) => {
+    done.add(id);
+    const after = basis.length
+      ? basis.reduce((a, v) => {
+          let removed = 0;
+          for (const d of done) removed += exactOf(v, d);
+          return a + Math.max(0, v.score - removed);
+        }, 0) / basis.length
+      : 0;
+    const scoreAfter = Math.round(after);
+    return {
+      signal: id,
+      headline: TEXT[id].headline,
+      action: TEXT[id].fix,
+      videosAffected: videos.filter((v) => v.reasons.some((r) => r.signal === id)).length,
+      startWith: [...videos]
+        .filter((v) => exactOf(v, id) > 0)
+        .sort((a, b) => exactOf(b, id) - exactOf(a, id) || (a.videoId < b.videoId ? -1 : 1))
+        .slice(0, 3)
+        .map((v) => v.videoId),
+      scoreAfter,
+      levelAfter: levelOf(scoreAfter),
+    };
+  });
+
+  const avoid: AvoidItem[] = SIGNAL_ORDER.filter((id) => videos.some((v) => v.reasons.some((r) => r.signal === id)))
+    .sort((a, b) => W[b] - W[a] || SIGNAL_ORDER.indexOf(a) - SIGNAL_ORDER.indexOf(b))
+    .map((id) => ({ signal: id, text: avoidText(id) }));
+
   return {
     videos,
-    summary: { overallLevel: levelOf(overallScore), overallScore, topIssues, inputsUsed, inputsNote },
+    summary: {
+      overallLevel: levelOf(overallScore),
+      overallScore,
+      topIssues,
+      levels,
+      scoreExplanation,
+      signalBreakdown,
+      plan,
+      avoid,
+      inputsUsed,
+      inputsNote,
+    },
   };
 }

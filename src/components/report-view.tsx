@@ -4,18 +4,22 @@ import { useMemo, useState } from "react";
 import {
   buildReportMarkdown,
   DISCLAIMER,
+  estimateText,
   filterRows,
+  fixFirstText,
   INPUT_LABEL,
   LEVEL_LABEL,
+  levelRangesText,
   reportFileName,
   reportRows,
   reviewerRows,
+  STATUS_LABEL,
   videoUrl,
   type FormatFilter,
   type ReportRow,
   type RiskFilter,
 } from "@/lib/report";
-import type { Level, RiskResult } from "@/lib/risk";
+import type { Level, RiskResult, SignalBreakdown } from "@/lib/risk";
 import type { Upload } from "@/lib/youtube";
 
 /**
@@ -61,6 +65,50 @@ function VideoTitle({ upload }: { upload: Upload }) {
       {upload.title}
       <span className="sr-only"> (opens YouTube in a new tab)</span>
     </a>
+  );
+}
+
+const STATUS_ICON: Record<SignalBreakdown["status"], string> = { fired: "▲", clear: "✓", "no-data": "–" };
+
+/** The score split into the signals that make it up. Status is shown as an icon and a word, not only colour. */
+function BreakdownTable({ breakdown, score }: { breakdown: SignalBreakdown[]; score: number }) {
+  return (
+    <div className="mt-2 overflow-x-auto">
+      <table className="w-full text-left text-xs">
+        <caption className="pb-1 text-left text-sm font-semibold">Why this score ({score} out of 100)</caption>
+        <thead className="text-muted">
+          <tr>
+            <th scope="col" className="py-1 pr-2 font-medium">Signal</th>
+            <th scope="col" className="py-1 pr-2 font-medium">Result</th>
+            <th scope="col" className="py-1 text-right font-medium">Points</th>
+          </tr>
+        </thead>
+        <tbody>
+          {breakdown.map((b) => (
+            <tr key={b.signal} className="border-t border-border align-top">
+              <th scope="row" className="py-1.5 pr-2 font-medium">{b.label}</th>
+              <td className="py-1.5 pr-2">
+                <span className={b.status === "fired" ? "font-semibold text-risk-high" : "text-muted"}>
+                  <span aria-hidden="true">{STATUS_ICON[b.status]}</span> {STATUS_LABEL[b.status]}
+                </span>
+                {b.status === "no-data" && b.unlockedBy ? <span className="block text-muted">{b.unlockedBy}</span> : null}
+                {b.status !== "no-data" && b.maxPoints > 0 ? (
+                  <span aria-hidden="true" className="mt-1 block h-1.5 w-full max-w-40 overflow-hidden rounded-full bg-surface-muted">
+                    <span
+                      className={`block h-full rounded-full ${b.status === "fired" ? "bg-risk-high" : "bg-risk-low"}`}
+                      style={{ width: `${Math.round((b.points / b.maxPoints) * 100)}%` }}
+                    />
+                  </span>
+                ) : null}
+              </td>
+              <td className="py-1.5 text-right tabular-nums">
+                {b.status === "no-data" ? "n/a" : `${b.points} / ${b.maxPoints}`}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -119,6 +167,8 @@ function VideoCard({ row }: { row: ReportRow }) {
             ? "No issues found"
             : `${risk.reasons.length} reason${risk.reasons.length === 1 ? "" : "s"} and fixes`}
         </summary>
+        <BreakdownTable breakdown={risk.breakdown} score={risk.score} />
+        {fixFirstText(risk) ? <p className="mt-2 font-medium">{fixFirstText(risk)}</p> : null}
         {risk.reasons.length === 0 ? (
           <p className="mt-1 text-muted">Nothing in the data we checked stands out for this video.</p>
         ) : (
@@ -202,6 +252,21 @@ export function ReportView({
         </div>
         <p className="text-sm text-muted">{summary.inputsNote}</p>
         <div>
+          <h4 className="text-sm font-semibold">How the score is made</h4>
+          <p className="mt-1 text-sm text-muted">{summary.scoreExplanation}</p>
+          <p className="mt-1 text-sm">Levels: {levelRangesText(summary.levels)}.</p>
+          <ul className="mt-2 flex flex-col gap-1 text-sm" aria-label="Signals across the channel">
+            {summary.signalBreakdown.map((sig) => (
+              <li key={sig.signal} className="flex flex-wrap justify-between gap-x-3">
+                <span className="font-medium">{sig.label}</span>
+                <span className="text-muted">
+                  weight {sig.weight} · flagged on {sig.videosFired} of {sig.videosChecked} checked
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div>
           <h4 className="text-sm font-semibold">Top issues</h4>
           {summary.topIssues.length === 0 ? (
             <p className="text-sm text-muted">No widespread issues found.</p>
@@ -216,6 +281,58 @@ export function ReportView({
           )}
         </div>
       </div>
+
+      <section aria-labelledby="plan-h" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4">
+        <h3 id="plan-h" className="text-lg font-semibold">
+          What to do, in order
+        </h3>
+        {summary.plan.length === 0 ? (
+          <p className="text-sm text-muted">Nothing to fix: no signal added to any score.</p>
+        ) : (
+          <ol className="flex list-decimal flex-col gap-3 pl-5 text-sm">
+            {summary.plan.map((step) => (
+              <li key={step.signal} className="break-words">
+                <p className="font-medium">
+                  {step.headline} ({step.videosAffected} video{step.videosAffected === 1 ? "" : "s"})
+                </p>
+                <p className="text-muted">{step.action}</p>
+                {step.startWith.length > 0 && (
+                  <p>
+                    <span className="font-medium">Start with: </span>
+                    {step.startWith.map((id, i) => {
+                      const u = uploads.find((x) => x.videoId === id);
+                      return u ? (
+                        <span key={id}>
+                          {i > 0 ? ", " : ""}
+                          <VideoTitle upload={u} />
+                        </span>
+                      ) : null;
+                    })}
+                  </p>
+                )}
+                <p className="text-muted">Overall score after this step: {estimateText(summary.overallScore, step)}</p>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      <section aria-labelledby="avoid-h" className="flex flex-col gap-2 rounded-2xl border border-border bg-surface p-4">
+        <h3 id="avoid-h" className="text-lg font-semibold">
+          Keep avoiding
+        </h3>
+        {summary.avoid.length === 0 ? (
+          <p className="text-sm text-muted">Nothing flagged. Keep titles, descriptions and lengths varied.</p>
+        ) : (
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
+            {summary.avoid.map((a) => (
+              <li key={a.signal} className="break-words">
+                {a.text}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <div className="flex flex-col gap-3">
         <h3 className="text-lg font-semibold">Reviewer is likely to look at these first</h3>
