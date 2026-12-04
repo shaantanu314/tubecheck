@@ -168,6 +168,8 @@ export type TitleTemplate = {
   group: number;
   /** How many titles share this skeleton (1 = not templated). */
   groupSize: number;
+  /** The words of this title that fell outside the skeleton, i.e. what makes it different (normalised, in order). */
+  distinct: string[];
 };
 
 const NUMBER_RE = /^\d+(?:[a-z]{1,2})?$/; // 10, 2024, 5th, 10k
@@ -190,12 +192,15 @@ export function titleTemplate(titles: readonly string[], minTitleShare = 0.05): 
 
   const skeletons = words.map((ws, i) => {
     const out: string[] = [];
+    const distinct: string[] = [];
     let literal = 0;
     for (const w of ws) {
       let t: string;
       if (NUMBER_RE.test(w)) t = "#";
-      else if ((df.get(w) ?? 0) < minDf) t = "*";
-      else {
+      else if ((df.get(w) ?? 0) < minDf) {
+        t = "*";
+        distinct.push(w);
+      } else {
         t = w;
         literal++;
       }
@@ -203,7 +208,7 @@ export function titleTemplate(titles: readonly string[], minTitleShare = 0.05): 
       out.push(t);
     }
     // No literal word: nothing to call a template. Keep it unique so it never groups.
-    return { key: literal > 0 ? out.join(" ") : `\u0000${i}`, text: out.join(" ") };
+    return { key: literal > 0 ? out.join(" ") : `\u0000${i}`, text: out.join(" "), distinct };
   });
 
   const sizes = new Map<string, number>();
@@ -212,7 +217,7 @@ export function titleTemplate(titles: readonly string[], minTitleShare = 0.05): 
   const ids = new Map<string, number>();
   return skeletons.map((s) => {
     if (!ids.has(s.key)) ids.set(s.key, ids.size);
-    return { template: s.text, group: ids.get(s.key)!, groupSize: sizes.get(s.key)! };
+    return { template: s.text, group: ids.get(s.key)!, groupSize: sizes.get(s.key)!, distinct: s.distinct };
   });
 }
 
@@ -220,32 +225,67 @@ export function titleTemplate(titles: readonly string[], minTitleShare = 0.05): 
 // Description boilerplate
 // ---------------------------------------------------------------------------
 
+export type Boilerplate = {
+  /** Share (0..1) of the description's lines that are repeated across the channel. */
+  share: number;
+  /** How many distinct repeated lines this description has. */
+  repeatedCount: number;
+  /** The most repeated of them (at most 3): the line as written (trimmed) and how many *other* videos repeat it. */
+  repeated: { line: string; videos: number }[];
+  /** Words in the lines that are not repeated, i.e. text written for this video. */
+  ownWords: number;
+};
+
+const MAX_LINE_CHARS = 120;
+
+function trimLine(line: string): string {
+  const t = line.replace(SPACE_RE, " ").trim();
+  return t.length > MAX_LINE_CHARS ? `${t.slice(0, MAX_LINE_CHARS - 1).trimEnd()}…` : t;
+}
+
 /**
- * For each description, the share (0..1) of its lines that appear in at least half of the
- * channel's descriptions, and in at least 2 of them (links, socials, "subscribe" blocks, sponsor reads...).
- * Lines are compared after normalize(), so link-only lines (which normalise to nothing) are ignored.
- * With fewer than 2 descriptions there is nothing to compare, so every share is 0.
+ * For each description: which of its lines appear in at least half of the channel's descriptions (and in at
+ * least 2 of them: links, socials, "subscribe" blocks, sponsor reads...), how many other videos repeat each,
+ * and how many words are original. Lines are compared after normalize(), so link-only lines (which normalise
+ * to nothing) are ignored. With fewer than 2 descriptions there is nothing to compare, so nothing is repeated.
+ * Results line up with the input array.
  */
-export function boilerplateShare(descriptions: readonly string[]): number[] {
+export function boilerplateDetails(descriptions: readonly string[]): Boilerplate[] {
   const lines = descriptions.map((d) =>
     (d ?? "")
       .split(/\r?\n/)
-      .map(normalize)
-      .filter((l) => l.length > 0),
+      .map((raw) => ({ raw, key: normalize(raw) }))
+      .filter((l) => l.key.length > 0),
   );
-  if (descriptions.length < 2) return lines.map(() => 0);
+  const compare = descriptions.length >= 2;
 
   const df = new Map<string, number>();
-  for (const ls of lines) for (const l of new Set(ls)) df.set(l, (df.get(l) ?? 0) + 1);
+  if (compare) for (const ls of lines) for (const k of new Set(ls.map((l) => l.key))) df.set(k, (df.get(k) ?? 0) + 1);
 
   // At least half of the descriptions, and never fewer than 2: a line only one video has isn't shared.
   const needed = Math.max(2, descriptions.length / 2);
   return lines.map((ls) => {
-    if (ls.length === 0) return 0;
+    if (ls.length === 0) return { share: 0, repeatedCount: 0, repeated: [], ownWords: 0 };
     let shared = 0;
-    for (const l of ls) if ((df.get(l) ?? 0) >= needed) shared++;
-    return shared / ls.length;
+    let ownWords = 0;
+    const repeated = new Map<string, { line: string; videos: number }>();
+    for (const l of ls) {
+      const count = compare ? (df.get(l.key) ?? 0) : 0;
+      if (count >= needed) {
+        shared++;
+        if (!repeated.has(l.key)) repeated.set(l.key, { line: trimLine(l.raw), videos: count - 1 });
+      } else {
+        ownWords += l.key.split(" ").length;
+      }
+    }
+    const top = [...repeated.values()].sort((a, b) => b.videos - a.videos); // stable: ties keep first-seen order
+    return { share: shared / ls.length, repeatedCount: top.length, repeated: top.slice(0, 3), ownWords };
   });
+}
+
+/** For each description, the share (0..1) of its lines that are repeated across the channel (see boilerplateDetails). */
+export function boilerplateShare(descriptions: readonly string[]): number[] {
+  return boilerplateDetails(descriptions).map((b) => b.share);
 }
 
 // ---------------------------------------------------------------------------

@@ -148,7 +148,7 @@ describe("deriveCaptionMetrics", () => {
     const m = deriveCaptionMetrics([{ videoId: "a", captions: cap("one two three four five six") }], [
       { videoId: "a", durationSec: 120 },
     ]);
-    expect(m).toEqual([{ videoId: "a", wordsPerMinute: 3, transcriptNeighbour: null }]);
+    expect(m).toEqual([{ videoId: "a", wordsPerMinute: 3, transcriptNeighbour: null, transcriptNeighbourId: null }]);
   });
 
   it("finds the most similar other transcript with MinHash", () => {
@@ -171,6 +171,23 @@ describe("deriveCaptionMetrics", () => {
     expect(by.a.transcriptNeighbour).toBeGreaterThan(0.8);
     expect(by.b.transcriptNeighbour).toBeGreaterThan(0.8);
     expect(by.c.transcriptNeighbour).toBeLessThan(0.2);
+    // And says which video that is.
+    expect(by.a.transcriptNeighbourId).toBe("b");
+    expect(by.b.transcriptNeighbourId).toBe("a");
+    expect(["a", "b"]).toContain(by.c.transcriptNeighbourId);
+  });
+
+  it("breaks ties between equally similar transcripts by video ID, whatever the input order", () => {
+    const same = script(120);
+    const items = ["z", "y", "x"].map((id) => ({ videoId: id, captions: cap(same) }));
+    const uploads = items.map((i) => ({ videoId: i.videoId, durationSec: 300 }));
+    const forward = deriveCaptionMetrics(items, uploads);
+    const reversed = deriveCaptionMetrics([...items].reverse(), uploads);
+    const id = (out: typeof forward, v: string) => out.find((x) => x.videoId === v)!.transcriptNeighbourId;
+    expect(id(forward, "z")).toBe("x");
+    expect(id(reversed, "z")).toBe("x");
+    expect(id(forward, "x")).toBe("y");
+    expect(id(reversed, "x")).toBe("y");
   });
 
   it("keeps the longest file when two match the same video, and null wpm for unknown durations", () => {

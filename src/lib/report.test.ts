@@ -42,12 +42,18 @@ describe("buildReportMarkdown", () => {
     expect(md).toContain("# Tube Check report: My \\*Channel\\*");
     expect(md).toContain("**Overall level:** High (56/100)");
     expect(md).toContain("**Inputs used:** public upload data, caption files");
-    expect(md).toContain("1. Many titles follow the same template (3 of 3 videos).");
+    expect(md).toContain("### What we noticed");
+    // Square brackets in the pattern are escaped so they can't turn into a Markdown link.
+    expect(md).toContain("1. 5 of your 8 videos share the title pattern “top \\[number\\] \\[…\\] you didnt know”. Only your long-form videos are affected (5 of 6).");
+    expect(md).toContain("   - Examples: [Top 10 \\[facts\\] you didn't know](https://www.youtube.com/watch?v=vid00000001)");
     expect(md).toContain("## Reviewer is likely to look at these first");
     expect(md).toContain("(most viewed)");
     expect(md).toContain("### 1. [Top 10 \\[facts\\] you didn't know](https://www.youtube.com/watch?v=vid00000001)");
     expect(md).toContain("Score 72/100 (High)");
+    expect(md).toContain("- 5 of your 8 videos are titled with the same pattern.");
     expect(md).toContain("  - Fix: Rewrite the title.");
+    expect(md).toContain("  - Evidence:");
+    expect(md).toContain("    - Same pattern: “Top 7 \\*Dogs\\* You Didn't Know”");
     expect(md).toContain("Score 40/100 (Medium), Short");
     expect(md).toContain("No issues found for this video.");
   });
@@ -82,7 +88,7 @@ describe("buildReportMarkdown", () => {
     const empty = buildReportMarkdown({
       channelTitle: "X",
       uploads,
-      result: { videos: [result.videos[2]], summary: { ...result.summary, topIssues: [] } },
+      result: { videos: [result.videos[2]], summary: { ...result.summary, findings: [] } },
     });
     expect(empty).toContain("No widespread issues found.");
     expect(empty).toContain("No videos picked.");
@@ -96,6 +102,54 @@ describe("buildReportMarkdown", () => {
     });
     expect(clean).toContain("Nothing to fix: no signal added to any score.");
     expect(clean).toContain("Nothing flagged. Keep titles, descriptions and lengths varied.");
+  });
+});
+
+describe("Markdown escaping of the creator's own text", () => {
+  const tricky = "Top 10 *bold* [link](http://evil.example) | pipe `code` <b>x</b>";
+  const upload = { ...uploads[0], title: tricky };
+  const res: RiskResult = {
+    ...result,
+    videos: [
+      {
+        ...result.videos[0],
+        reasons: [
+          {
+            signal: "uploadBurst",
+            strength: 1,
+            message: `5 videos went up within 24 hours of this one, including ${tricky}.`,
+            fix: `Hold back ${tricky}.`,
+            evidence: {
+              signal: "uploadBurst",
+              count: 5,
+              others: [{ videoId: "x", title: tricky, publishedAt: "2026-06-01T00:00:00Z" }],
+              from: "2026-06-01",
+              to: "2026-06-01",
+            },
+          },
+        ],
+      },
+    ],
+    summary: {
+      ...result.summary,
+      findings: [{ signal: "uploadBurst", headline: `Bursts such as ${tricky}`, formatNote: null, examples: ["vid00000001"], videosAffected: 1 }],
+    },
+  };
+  const md = buildReportMarkdown({ channelTitle: "X", uploads: [upload], result: res });
+  const escaped = "Top 10 \\*bold\\* \\[link\\](http://evil.example) \\| pipe \\`code\\` \\<b\\>x\\</b\\>";
+
+  it("escapes emphasis, links, pipes, code and HTML in messages, fixes, evidence and findings", () => {
+    expect(md).toContain(`including ${escaped}.`);
+    expect(md).toContain(`  - Fix: Hold back ${escaped}.`);
+    expect(md).toContain(`    - 2026-06-01: “${escaped}”`);
+    expect(md).toContain(`1. Bursts such as ${escaped}`);
+    expect(md).not.toMatch(/(^|[^\\])\[link\]\(/m);
+    expect(md).not.toMatch(/(^|[^\\])<b>/m);
+  });
+
+  it("keeps ordinary punctuation readable", () => {
+    expect(md).toContain("within 24 hours of this one");
+    expect(md).not.toContain("24\\ hours");
   });
 });
 

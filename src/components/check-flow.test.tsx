@@ -85,17 +85,22 @@ describe("CheckFlow", () => {
     await act(async () => {
       fireEvent.change(screen.getByLabelText(/Drop \.srt/), { target: { files: [new File([srt], "quick_tip.srt")] } });
     });
+    // The file is read asynchronously: wait until it is matched, or Analyze can run without the captions.
+    await screen.findByText(/1 of 1 readable file matched to a video/);
     const csv = "Content,Video title,Views,Watch time (hours)\nTotal,,60,10\nvid00000001,Top 10,50,8\nvid00000002,Quick tip,10,2\n";
     await act(async () => {
       fireEvent.change(screen.getByLabelText("Add Studio export"), { target: { files: [new File([csv], "Table data.csv")] } });
     });
     await screen.findByText(/2 of 2 rows matched/);
 
+    // Let the components pass the parsed metrics up (an effect) before analyzing.
+    await act(async () => {});
+
     expect(screen.queryByRole("heading", { name: /Report for/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Analyze" }));
 
     expect(await screen.findByRole("heading", { name: "Report for Fixture Channel" })).toBeInTheDocument();
-    expect(screen.getByText(/Inputs used: public upload data, caption files, Studio export/)).toBeInTheDocument();
+    expect(await screen.findByText(/Inputs used: public upload data, caption files, Studio export/)).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "Ranked videos" })).toBeInTheDocument();
     expect(screen.getByText(/Not affiliated with YouTube; not a monetization decision/)).toBeInTheDocument();
 

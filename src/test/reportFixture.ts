@@ -66,7 +66,20 @@ export const result: RiskResult = {
       score: 72,
       level: "high",
       reasons: [
-        { signal: "titleTemplate", strength: 0.9, message: "5 videos on this channel share this title template.", fix: "Rewrite the title." },
+        {
+          signal: "titleTemplate",
+          strength: 0.9,
+          message: "5 of your 8 videos are titled with the same pattern.",
+          fix: "Rewrite the title.",
+          evidence: {
+            signal: "titleTemplate",
+            pattern: "top # * you didnt know",
+            count: 5,
+            total: 8,
+            examples: [{ videoId: "vid00000003", title: "Top 7 *Dogs* You Didn't Know" }],
+            distinct: ["facts"],
+          },
+        },
       ],
       breakdown: breakdown(72, true),
       plan: planOf(["titleTemplate"], 0, "low"),
@@ -97,7 +110,15 @@ export const result: RiskResult = {
   summary: {
     overallLevel: "high",
     overallScore: 56,
-    topIssues: ["Many titles follow the same template (3 of 3 videos)."],
+    findings: [
+      {
+        signal: "titleTemplate",
+        headline: "5 of your 8 videos share the title pattern “top [number] […] you didnt know”.",
+        formatNote: "Only your long-form videos are affected (5 of 6).",
+        examples: ["vid00000001"],
+        videosAffected: 1,
+      },
+    ],
     levels: [
       { level: "low", from: 0, to: 29 },
       { level: "medium", from: 30, to: 54 },

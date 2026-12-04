@@ -204,11 +204,20 @@ export function deriveCaptionMetrics(
   return [...chosen.entries()].map(([videoId, c]) => {
     const dur = durations.get(videoId) ?? 0;
     let neighbour: number | null = null;
+    let neighbourId: string | null = null;
     for (const [otherId, sig] of sigs) {
       if (otherId === videoId) continue;
       const s = estimateSimilarity(sigs.get(videoId)!, sig);
-      if (neighbour === null || s > neighbour) neighbour = s;
+      if (neighbour === null || s > neighbour || (s === neighbour && neighbourId !== null && otherId < neighbourId)) {
+        neighbour = s;
+        neighbourId = otherId;
+      }
     }
-    return { videoId, wordsPerMinute: dur > 0 ? c.words / (dur / 60) : null, transcriptNeighbour: neighbour };
+    return {
+      videoId,
+      wordsPerMinute: dur > 0 ? c.words / (dur / 60) : null,
+      transcriptNeighbour: neighbour,
+      transcriptNeighbourId: neighbourId,
+    };
   });
 }

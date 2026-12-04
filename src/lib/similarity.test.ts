@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  boilerplateDetails,
   boilerplateShare,
   estimateSimilarity,
   jaccard,
@@ -276,5 +277,58 @@ describe("performance", () => {
     const elapsed = performance.now() - start;
     expect(nn).toHaveLength(200);
     expect(elapsed).toBeLessThan(1000);
+  });
+});
+
+describe("titleTemplate distinct words", () => {
+  it("returns the words that fall outside the skeleton, in order", () => {
+    const r = titleTemplate(["Top 3 Cats You Didn't Know", "Top 4 Dogs You Didn't Know", "Top 5 Owls You Didn't Know", "How tides work"]);
+    expect(r[0].template).toBe("top # * you didnt know");
+    expect(r.slice(0, 3).map((x) => x.distinct)).toEqual([["cats"], ["dogs"], ["owls"]]);
+    expect(r[3].distinct.length).toBeGreaterThan(0);
+  });
+
+  it("joins several rare words and ignores numbers", () => {
+    const r = titleTemplate(["Review: red velvet cake part 1", "Review: green velvet curtain part 2", "Review: blue velvet couch part 3"]);
+    expect(r[0].distinct).toEqual(["red", "cake"]);
+  });
+});
+
+describe("boilerplateDetails", () => {
+  const block = "Follow me on Instagram\nSponsored by ExampleCo";
+  const descriptions = [`Only mine here today.\n${block}`, `Another own line for two.\n${block}`, `${block}`, "Totally unique\nwith its own lines"];
+  const d = boilerplateDetails(descriptions);
+
+  it("keeps the same share as boilerplateShare", () => {
+    expect(d.map((x) => x.share)).toEqual(boilerplateShare(descriptions));
+  });
+
+  it("lists the repeated lines as written, how many other videos have them, and the original word count", () => {
+    expect(d[0].repeatedCount).toBe(2);
+    expect(d[0].repeated).toEqual([
+      { line: "Follow me on Instagram", videos: 2 },
+      { line: "Sponsored by ExampleCo", videos: 2 },
+    ]);
+    expect(d[0].ownWords).toBe(4); // "Only mine here today."
+    expect(d[2].ownWords).toBe(0);
+    expect(d[3]).toEqual({ share: 0, repeatedCount: 0, repeated: [], ownWords: 6 });
+  });
+
+  it("trims long lines and keeps at most three, most repeated first", () => {
+    const long = "word ".repeat(60).trim();
+    const lines = ["a one", "b two", "c three", "d four", long];
+    const ds = Array.from({ length: 4 }, (_, i) => `own ${i}\n${lines.slice(0, 5).join("\n")}`);
+    ds.push(`${lines[4]}`);
+    const out = boilerplateDetails(ds);
+    expect(out[0].repeated).toHaveLength(3);
+    expect(out[0].repeatedCount).toBe(5);
+    const trimmed = boilerplateDetails(ds)[0].repeated.concat(boilerplateDetails(ds)[4].repeated);
+    for (const r of trimmed) expect(r.line.length).toBeLessThanOrEqual(120);
+    expect(out[4].repeated[0].line.endsWith("…")).toBe(true);
+  });
+
+  it("repeats nothing with fewer than two descriptions", () => {
+    expect(boilerplateDetails(["only me\nonly me"])).toEqual([{ share: 0, repeatedCount: 0, repeated: [], ownWords: 4 }]);
+    expect(boilerplateDetails([])).toEqual([]);
   });
 });

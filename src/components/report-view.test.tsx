@@ -16,6 +16,14 @@ function ranked() {
   return within(screen.getByRole("list", { name: "Ranked videos" }));
 }
 
+/** The top-level video cards (not the reasons nested inside them). */
+function videoCards() {
+  const list = screen.getByRole("list", { name: "Ranked videos" });
+  return within(list)
+    .getAllByRole("listitem")
+    .filter((li) => li.parentElement === list);
+}
+
 describe("ReportView", () => {
   it("renders the summary card, reviewer set, ranked list and disclaimer", () => {
     render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} />);
@@ -27,13 +35,14 @@ describe("ReportView", () => {
     const summary = within(screen.getByRole("region", { name: "Summary" }));
     expect(summary.getByText(badge("High · 56 out of 100"))).toBeInTheDocument();
     expect(summary.getByText(/Inputs used: public upload data, caption files/)).toBeInTheDocument();
-    expect(summary.getByText(/Many titles follow the same template/)).toBeInTheDocument();
+    expect(summary.getByText(/5 of your 8 videos share the title pattern/)).toBeInTheDocument();
+    expect(summary.getByText("Only your long-form videos are affected (5 of 6).")).toBeInTheDocument();
 
     const reviewer = within(screen.getByRole("list", { name: "Reviewer set" }));
     expect(reviewer.getAllByRole("listitem")).toHaveLength(2);
     expect(reviewer.getByText("most viewed")).toBeInTheDocument();
 
-    const items = ranked().getAllByRole("listitem", { hidden: false }).filter((li) => li.querySelector("details"));
+    const items = videoCards();
     expect(items).toHaveLength(3);
     const link = within(items[0]).getByRole("link", { name: /Top 10 \[facts\] you didn't know/ });
     expect(link).toHaveAttribute("href", "https://www.youtube.com/watch?v=vid00000001");
@@ -63,7 +72,7 @@ describe("ReportView", () => {
 
   it("shows a 'Why this score' breakdown and the fix-first line on each video, with text as well as colour", () => {
     render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} />);
-    const items = ranked().getAllByRole("listitem", { hidden: false }).filter((li) => li.querySelector("details"));
+    const items = videoCards();
     const first = within(items[0]);
     expect(first.getByRole("table", { name: "Why this score (72 out of 100)" })).toBeInTheDocument();
     const rows = first.getAllByRole("row");
@@ -74,6 +83,28 @@ describe("ReportView", () => {
     expect(within(rows[4]).getByText("Add caption files for this video.")).toBeInTheDocument();
     expect(within(rows[4]).getByText("n/a")).toBeInTheDocument();
     expect(first.getByText("Fix Title template first: could drop from High 72 to about Low 0.")).toBeInTheDocument();
+  });
+
+  it("shows the evidence behind each reason as text, collapsed until opened", () => {
+    render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} />);
+    const first = within(videoCards()[0]);
+    const evidence = first.getByText("See evidence").closest("details")!;
+    expect(evidence).not.toHaveAttribute("open");
+    expect(within(evidence).getByText("Pattern: “top [number] […] you didnt know” (5 of 8 videos)")).toBeInTheDocument();
+    expect(within(evidence).getByText("Same pattern: “Top 7 *Dogs* You Didn't Know”")).toBeInTheDocument();
+    expect(first.getByText("5 of your 8 videos are titled with the same pattern.")).toBeInTheDocument();
+    // Rendered as text: nothing in the title becomes markup.
+    expect(evidence.querySelector("b, a, em")).toBeNull();
+  });
+
+  it("links the example videos under each finding", () => {
+    render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} />);
+    const summary = within(screen.getByRole("region", { name: "Summary" }));
+    expect(summary.getByText(/Look at:/)).toBeInTheDocument();
+    expect(summary.getByRole("link", { name: /Top 10 \[facts\] you didn't know/ })).toHaveAttribute(
+      "href",
+      "https://www.youtube.com/watch?v=vid00000001",
+    );
   });
 
   it("filters by risk and by format", () => {
@@ -148,7 +179,7 @@ describe("ReportView", () => {
       <ReportView
         channelTitle="Quiet"
         uploads={uploads}
-        result={{ videos: [result.videos[2]], summary: { ...result.summary, topIssues: [], plan: [], avoid: [] } }}
+        result={{ videos: [result.videos[2]], summary: { ...result.summary, findings: [], plan: [], avoid: [] } }}
       />,
     );
     expect(screen.getByText("No widespread issues found.")).toBeInTheDocument();

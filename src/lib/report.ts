@@ -2,6 +2,7 @@
  * Report helpers for Tube Check: joins risk results to uploads, filters them and builds the Markdown export.
  * Pure TypeScript with no Node, DB or network imports, so it runs in the browser and nothing leaves the device.
  */
+import { evidenceLines } from "./evidence";
 import type { Level, PlanStep, RiskResult, SignalBreakdown, VideoRisk } from "./risk";
 import type { Upload } from "./youtube";
 
@@ -80,6 +81,14 @@ function escapeMd(text: string): string {
   return text.replace(/\s+/g, " ").trim().replace(/([\\`*_{}[\]()#+!|<>~-])/g, "\\$1");
 }
 
+/**
+ * Escapes what could change the meaning of a sentence that quotes the creator's own text (titles, description
+ * lines): emphasis, links, code, tables and HTML. Plain punctuation such as hyphens is left readable.
+ */
+function escapeInline(text: string): string {
+  return text.replace(/\s+/g, " ").trim().replace(/([\\`*_[\]<>|~])/g, "\\$1");
+}
+
 function videoLine(row: ReportRow): string {
   return `[${escapeMd(row.upload.title)}](${videoUrl(row.upload.videoId)})`;
 }
@@ -113,20 +122,26 @@ export function buildReportMarkdown(args: {
     lines.push(`| ${sig.label} | ${sig.weight} | ${sig.videosFired} of ${sig.videosChecked} checked |`);
   }
   lines.push("");
-  lines.push("### Top issues", "");
-  if (summary.topIssues.length === 0) lines.push("No widespread issues found.");
-  else summary.topIssues.forEach((t, i) => lines.push(`${i + 1}. ${t}`));
-  lines.push("");
-
-  lines.push("## What to do, in order", "");
   const byId = new Map(uploads.map((u) => [u.videoId, u]));
-  if (summary.plan.length === 0) lines.push("Nothing to fix: no signal added to any score.");
-  summary.plan.forEach((step, i) => {
-    const start = step.startWith
+  const links = (ids: readonly string[]) =>
+    ids
       .map((id) => byId.get(id))
       .filter((u): u is Upload => !!u)
       .map((u) => `[${escapeMd(u.title)}](${videoUrl(u.videoId)})`)
       .join(", ");
+  lines.push("### What we noticed", "");
+  if (summary.findings.length === 0) lines.push("No widespread issues found.");
+  summary.findings.forEach((f, i) => {
+    lines.push(`${i + 1}. ${escapeInline(f.headline)}${f.formatNote ? ` ${escapeInline(f.formatNote)}` : ""}`);
+    const look = links(f.examples);
+    if (look) lines.push(`   - Examples: ${look}`);
+  });
+  lines.push("");
+
+  lines.push("## What to do, in order", "");
+  if (summary.plan.length === 0) lines.push("Nothing to fix: no signal added to any score.");
+  summary.plan.forEach((step, i) => {
+    const start = links(step.startWith);
     lines.push(
       `${i + 1}. **${step.headline}** (${step.videosAffected} video${step.videosAffected === 1 ? "" : "s"}). ${step.action}`,
     );
@@ -163,7 +178,12 @@ export function buildReportMarkdown(args: {
     if (fix) lines.push(fix, "");
     if (r.risk.reasons.length === 0) lines.push("No issues found for this video.", "");
     for (const reason of r.risk.reasons) {
-      lines.push(`- ${reason.message}`, `  - Fix: ${reason.fix}`);
+      lines.push(`- ${escapeInline(reason.message)}`, `  - Fix: ${escapeInline(reason.fix)}`);
+      const evidence = evidenceLines(reason.evidence);
+      if (evidence.length > 0) {
+        lines.push("  - Evidence:");
+        for (const e of evidence) lines.push(`    - ${escapeInline(e)}`);
+      }
     }
     if (r.risk.reasons.length > 0) lines.push("");
   });

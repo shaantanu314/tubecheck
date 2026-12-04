@@ -5,7 +5,16 @@
  * This is an estimate built from public signals and YouTube's published policies. It never claims
  * to know a YouTube decision.
  */
-import { boilerplateShare, titleTemplate } from "./similarity";
+import {
+  fixFor,
+  formatDuration,
+  messageFor,
+  quote,
+  readablePattern,
+  type Evidence,
+  type VideoRef,
+} from "./evidence";
+import { boilerplateDetails, titleTemplate } from "./similarity";
 import type { Upload } from "./youtube";
 
 // ---------------------------------------------------------------------------
@@ -63,6 +72,8 @@ export type CaptionMetrics = {
   wordsPerMinute: number | null;
   /** Similarity (0..1) to the most similar other transcript on the channel. */
   transcriptNeighbour: number | null;
+  /** Which video that most similar transcript belongs to, when known. */
+  transcriptNeighbourId?: string | null;
 };
 
 /** Optional Studio-export metrics for one video (see studioCsv.ts). */
@@ -76,8 +87,12 @@ export type Reason = {
   signal: SignalId;
   /** 0..1: how strongly this signal fired for the video. */
   strength: number;
+  /** What we found, quoting this channel's own titles, lines and numbers. */
   message: string;
+  /** What to change, written for this video. */
   fix: string;
+  /** The data behind the message (see evidence.ts). */
+  evidence: Evidence;
 };
 
 export type SignalStatus = "fired" | "clear" | "no-data";
@@ -145,14 +160,26 @@ export type PlanStep = {
   levelAfter: Level;
 };
 
+/** One channel-wide finding, with real numbers and a few example videos. */
+export type Finding = {
+  signal: SignalId;
+  /** One sentence with the numbers and, where useful, quoted titles or lines. */
+  headline: string;
+  /** Says when only Shorts or only long-form videos are affected; null when it isn't useful. */
+  formatNote: string | null;
+  /** Up to 3 video IDs to look at first. */
+  examples: string[];
+  videosAffected: number;
+};
+
 export type AvoidItem = { signal: SignalId; text: string };
 
 export type ChannelSummary = {
   overallLevel: Level;
   /** 0..100: mean score of the videos a reviewer is likely to see (all videos if none are known). */
   overallScore: number;
-  /** Plain-English headline per most widespread signal, at most 3. */
-  topIssues: string[];
+  /** What we noticed across the channel: up to 5 findings, biggest effect on the score first. */
+  findings: Finding[];
   /** The score ranges of each level, read from RISK_CONFIG.levels. */
   levels: LevelRange[];
   /** One sentence on how the overall score is made. */
@@ -213,20 +240,6 @@ const TEXT: Record<SignalId, { label: string; headline: string; fix: string }> =
   },
 };
 
-const MESSAGES: Record<SignalId, (d: Detail) => string> = {
-  titleTemplate: (d) => `${d.count} videos on this channel share this title template.`,
-  descriptionBoilerplate: (d) =>
-    `About ${pct(d.value)}% of this description is text that appears in many other videos.`,
-  durationUniformity: () =>
-    "This video's length is within 10% of the median, and the channel's videos are very uniform in length.",
-  transcriptDuplicate: (d) => `Its transcript is about ${pct(d.value)}% similar to another video's.`,
-  lowNarration: (d) =>
-    `Only about ${Math.round(d.value)} spoken words per minute in a ${Math.round(d.minutes)}-minute video.`,
-  uploadBurst: (d) => `${d.count} videos were uploaded within 24 hours of this one.`,
-};
-
-type Detail = { value: number; count: number; minutes: number };
-
 const pct = (x: number) => Math.round(x * 100);
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 
@@ -234,8 +247,7 @@ const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 // Signals
 // ---------------------------------------------------------------------------
 
-type Fired = { strength: number; detail: Detail };
-const NO_DETAIL: Detail = { value: 0, count: 0, minutes: 0 };
+type Fired = { strength: number; evidence: Evidence };
 
 function median(xs: number[]): number {
   const s = [...xs].sort((a, b) => a - b);
@@ -244,32 +256,45 @@ function median(xs: number[]): number {
 }
 
 /** Channel-level uniformity of durations (0 = varied, 1 = identical), or null with too few uploads. */
-function channelDurationUniformity(uploads: readonly Upload[]): { uniformity: number; median: number } | null {
+function channelDurationUniformity(
+  uploads: readonly Upload[],
+): { uniformity: number; median: number; min: number; max: number } | null {
   const durations = uploads.map((u) => u.durationSec).filter((d) => d > 0);
   if (durations.length < RISK_CONFIG.duration.minUploads) return null;
   const mean = durations.reduce((a, b) => a + b, 0) / durations.length;
   const variance = durations.reduce((a, b) => a + (b - mean) ** 2, 0) / durations.length;
   const cv = Math.sqrt(variance) / mean;
-  return { uniformity: 1 - clamp01(cv / RISK_CONFIG.duration.cvFullyVaried), median: median(durations) };
+  return {
+    uniformity: 1 - clamp01(cv / RISK_CONFIG.duration.cvFullyVaried),
+    median: median(durations),
+    min: Math.min(...durations),
+    max: Math.max(...durations),
+  };
 }
 
-/** For each upload, the most uploads inside any 24h window that contains it. */
-function burstCounts(uploads: readonly Upload[]): number[] {
+/**
+ * For each upload, the busiest 24h window that contains it: how many uploads it holds and which ones.
+ * Windows are tried in time order (ties by video ID), so the result never depends on the input order.
+ */
+function burstWindows(uploads: readonly Upload[]): { count: number; members: number[] }[] {
   const times = uploads.map((u) => {
     const t = Date.parse(u.publishedAt);
     return Number.isNaN(t) ? null : t;
   });
+  const order = uploads
+    .map((_, i) => i)
+    .filter((i) => times[i] !== null)
+    .sort((a, b) => times[a]! - times[b]! || (uploads[a].videoId < uploads[b].videoId ? -1 : 1));
   const { windowMs } = RISK_CONFIG.burst;
-  return times.map((t) => {
-    if (t === null) return 1;
-    let best = 1;
+  return times.map((t, i) => {
+    if (t === null) return { count: 1, members: [i] };
+    let best = { count: 1, members: [i] };
     // A window can start at any upload that is at most 24h before this one.
-    for (let j = 0; j < times.length; j++) {
-      const start = times[j];
-      if (start === null || start > t || t - start > windowMs) continue;
-      let n = 0;
-      for (const other of times) if (other !== null && other >= start && other - start <= windowMs) n++;
-      if (n > best) best = n;
+    for (const j of order) {
+      const start = times[j]!;
+      if (start > t || t - start > windowMs) continue;
+      const members = order.filter((k) => times[k]! >= start && times[k]! - start <= windowMs);
+      if (members.length > best.count) best = { count: members.length, members };
     }
     return best;
   });
@@ -414,6 +439,117 @@ function topBy(
     .slice(0, n);
 }
 
+/** "Only your Shorts are affected (11 of 14)", or null when both formats are affected or only one exists. */
+function formatNoteFor(affected: readonly Upload[], all: readonly Upload[]): string | null {
+  const shorts = all.filter((u) => u.isShort).length;
+  const long = all.length - shorts;
+  if (shorts === 0 || long === 0) return null;
+  const aShorts = affected.filter((u) => u.isShort).length;
+  const aLong = affected.length - aShorts;
+  if (aLong === 0) return `Only your Shorts are affected (${aShorts} of ${shorts}).`;
+  if (aShorts === 0) return `Only your long-form videos are affected (${aLong} of ${long}).`;
+  return `Shorts: ${aShorts} of ${shorts}. Long-form: ${aLong} of ${long}.`;
+}
+
+function buildFinding(
+  id: SignalId,
+  videos: readonly VideoRisk[],
+  uploadsById: ReadonlyMap<string, Upload>,
+  total: number,
+  exactOf: (v: VideoRisk, id: SignalId) => number,
+): Finding {
+  const firedVideos = videos
+    .filter((v) => v.reasons.some((r) => r.signal === id))
+    .sort((a, b) => exactOf(b, id) - exactOf(a, id) || (a.videoId < b.videoId ? -1 : 1));
+  const evidenceOf = (v: VideoRisk) => v.reasons.find((r) => r.signal === id)!.evidence;
+  const n = firedVideos.length;
+  let headline = "";
+  let focus = firedVideos;
+
+  switch (id) {
+    case "titleTemplate": {
+      // The biggest pattern on the channel.
+      const groups = new Map<string, VideoRisk[]>();
+      for (const v of firedVideos) {
+        const e = evidenceOf(v);
+        if (e.signal !== "titleTemplate") continue;
+        groups.set(e.pattern, [...(groups.get(e.pattern) ?? []), v]);
+      }
+      const [pattern, members] = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1))[0];
+      focus = members;
+      headline = `${members.length} of your ${total} videos share the title pattern ${quote(readablePattern(pattern))}.`;
+      break;
+    }
+    case "descriptionBoilerplate": {
+      let line = "";
+      let videosWithLine = 0;
+      for (const v of firedVideos) {
+        const e = evidenceOf(v);
+        if (e.signal !== "descriptionBoilerplate" || !e.repeated[0]) continue;
+        if (e.repeated[0].videos > videosWithLine) {
+          videosWithLine = e.repeated[0].videos;
+          line = e.repeated[0].line;
+        }
+      }
+      headline =
+        `${n} of ${total} descriptions are mostly lines repeated from other videos` +
+        (line ? `; the most repeated is ${quote(line, 90)}, which appears in ${videosWithLine + 1} videos.` : ".");
+      break;
+    }
+    case "durationUniformity": {
+      const e = evidenceOf(firedVideos[0]);
+      if (e.signal === "durationUniformity") {
+        headline = `${n} of your ${total} videos run within ${e.tolerancePct}% of ${formatDuration(e.medianSec)}, and your lengths only range from ${formatDuration(e.minSec)} to ${formatDuration(e.maxSec)}.`;
+      }
+      break;
+    }
+    case "transcriptDuplicate": {
+      let closest: Extract<Evidence, { signal: "transcriptDuplicate" }> | null = null;
+      let closestVideo: VideoRisk | null = null;
+      for (const v of firedVideos) {
+        const e = evidenceOf(v);
+        if (e.signal === "transcriptDuplicate" && (!closest || e.similarity > closest.similarity)) {
+          closest = e;
+          closestVideo = v;
+        }
+      }
+      const title = closestVideo ? (uploadsById.get(closestVideo.videoId)?.title ?? "") : "";
+      headline =
+        `${n} ${n === 1 ? "video has" : "videos have"} a script that is at least ${pct(RISK_CONFIG.transcriptNeighbourMin)}% similar to another video's` +
+        (closest && title
+          ? `; the closest match is ${quote(title)}${closest.neighbour ? ` with ${quote(closest.neighbour.title)}` : ""} (${pct(closest.similarity)}%).`
+          : ".");
+      break;
+    }
+    case "lowNarration": {
+      const rates = firedVideos.map((v) => evidenceOf(v)).flatMap((e) => (e.signal === "lowNarration" ? [e.wordsPerMinute] : []));
+      const avg = rates.reduce((a, b) => a + b, 0) / (rates.length || 1);
+      headline = `${n} long ${n === 1 ? "video averages" : "videos average"} only about ${Math.round(avg)} spoken words per minute (we look for at least ${RISK_CONFIG.lowNarration.maxWordsPerMinute}).`;
+      break;
+    }
+    case "uploadBurst": {
+      let top: Extract<Evidence, { signal: "uploadBurst" }> | null = null;
+      for (const v of firedVideos) {
+        const e = evidenceOf(v);
+        if (e.signal === "uploadBurst" && (!top || e.count > top.count)) top = e;
+      }
+      headline =
+        `${n} of your ${total} videos went up in bursts` +
+        (top ? `; the busiest was ${top.count} uploads within 24 hours around ${top.from}.` : ".");
+      break;
+    }
+  }
+
+  const affected = firedVideos.map((v) => uploadsById.get(v.videoId)).filter((u): u is Upload => !!u);
+  return {
+    signal: id,
+    headline,
+    formatNote: formatNoteFor(affected, [...uploadsById.values()]),
+    examples: focus.slice(0, 3).map((v) => v.videoId),
+    videosAffected: n,
+  };
+}
+
 export function scoreChannel(input: RiskInput): RiskResult {
   const uploads = input.uploads;
   const captionsById = new Map((input.captions ?? []).map((c) => [c.videoId, c]));
@@ -431,9 +567,11 @@ export function scoreChannel(input: RiskInput): RiskResult {
 
   const W = RISK_CONFIG.weights;
   const templates = titleTemplate(uploads.map((u) => u.title));
-  const boiler = boilerplateShare(uploads.map((u) => u.description));
+  const boiler = boilerplateDetails(uploads.map((u) => u.description));
   const duration = channelDurationUniformity(uploads);
-  const bursts = burstCounts(uploads);
+  const bursts = burstWindows(uploads);
+  const ref = (u: Upload): VideoRef => ({ videoId: u.videoId, title: u.title });
+  const uploadsById = new Map(uploads.map((u) => [u.videoId, u]));
   const durationUploads = uploads.filter((u) => u.durationSec > 0).length;
   /** Unrounded numbers behind each video's score, for the channel plan. */
   const calcs = new Map<string, { exactPoints: Map<SignalId, number>; got: number; total: number }>();
@@ -447,9 +585,21 @@ export function scoreChannel(input: RiskInput): RiskResult {
     const group = templates[i].groupSize;
     if (group >= RISK_CONFIG.titleTemplateMinGroup) {
       const share = group / uploads.length;
+      const examples = uploads
+        .filter((o, j) => j !== i && templates[j].group === templates[i].group)
+        .sort((a, b) => (a.videoId < b.videoId ? -1 : a.videoId > b.videoId ? 1 : 0))
+        .slice(0, 3)
+        .map(ref);
       fired.set("titleTemplate", {
         strength: clamp01(share / RISK_CONFIG.titleTemplateFullShare),
-        detail: { ...NO_DETAIL, value: share, count: group },
+        evidence: {
+          signal: "titleTemplate",
+          pattern: templates[i].template,
+          count: group,
+          total: uploads.length,
+          examples,
+          distinct: templates[i].distinct,
+        },
       });
     }
 
@@ -457,8 +607,18 @@ export function scoreChannel(input: RiskInput): RiskResult {
     if (uploads.length >= 2) {
       available.add("descriptionBoilerplate");
       const { from, full } = RISK_CONFIG.boilerplate;
-      const s = clamp01((boiler[i] - from) / (full - from));
-      if (s > 0) fired.set("descriptionBoilerplate", { strength: s, detail: { ...NO_DETAIL, value: boiler[i] } });
+      const s = clamp01((boiler[i].share - from) / (full - from));
+      if (s > 0) {
+        fired.set("descriptionBoilerplate", {
+          strength: s,
+          evidence: {
+            signal: "descriptionBoilerplate",
+            repeatedCount: boiler[i].repeatedCount,
+            repeated: boiler[i].repeated,
+            ownWords: boiler[i].ownWords,
+          },
+        });
+      }
     }
 
     // Duration uniformity.
@@ -466,17 +626,38 @@ export function scoreChannel(input: RiskInput): RiskResult {
       available.add("durationUniformity");
       const near = Math.abs(u.durationSec - duration.median) <= duration.median * RISK_CONFIG.duration.tolerance;
       if (near && duration.uniformity > 0) {
-        fired.set("durationUniformity", { strength: duration.uniformity, detail: { ...NO_DETAIL, value: duration.uniformity } });
+        fired.set("durationUniformity", {
+          strength: duration.uniformity,
+          evidence: {
+            signal: "durationUniformity",
+            durationSec: u.durationSec,
+            medianSec: duration.median,
+            minSec: duration.min,
+            maxSec: duration.max,
+            tolerancePct: pct(RISK_CONFIG.duration.tolerance),
+          },
+        });
       }
     }
 
     // Upload burst.
     available.add("uploadBurst");
     const burst = bursts[i];
-    if (burst >= RISK_CONFIG.burst.minUploads) {
+    if (burst.count >= RISK_CONFIG.burst.minUploads) {
+      const members = burst.members.map((k) => uploads[k]);
+      const dates = members.map((m) => m.publishedAt.slice(0, 10)).sort();
       fired.set("uploadBurst", {
-        strength: clamp01(0.4 + (burst - RISK_CONFIG.burst.minUploads) * 0.15),
-        detail: { ...NO_DETAIL, count: burst },
+        strength: clamp01(0.4 + (burst.count - RISK_CONFIG.burst.minUploads) * 0.15),
+        evidence: {
+          signal: "uploadBurst",
+          count: burst.count,
+          others: members
+            .filter((m) => m.videoId !== u.videoId)
+            .slice(0, 4)
+            .map((m) => ({ ...ref(m), publishedAt: m.publishedAt })),
+          from: dates[0],
+          to: dates[dates.length - 1],
+        },
       });
     }
 
@@ -486,9 +667,14 @@ export function scoreChannel(input: RiskInput): RiskResult {
       if (cap.transcriptNeighbour !== null) {
         available.add("transcriptDuplicate");
         if (cap.transcriptNeighbour >= RISK_CONFIG.transcriptNeighbourMin) {
+          const other = cap.transcriptNeighbourId ? uploadsById.get(cap.transcriptNeighbourId) : undefined;
           fired.set("transcriptDuplicate", {
             strength: clamp01(cap.transcriptNeighbour),
-            detail: { ...NO_DETAIL, value: cap.transcriptNeighbour },
+            evidence: {
+              signal: "transcriptDuplicate",
+              similarity: cap.transcriptNeighbour,
+              neighbour: other ? ref(other) : null,
+            },
           });
         }
       }
@@ -496,9 +682,18 @@ export function scoreChannel(input: RiskInput): RiskResult {
         available.add("lowNarration");
         const { maxWordsPerMinute } = RISK_CONFIG.lowNarration;
         if (cap.wordsPerMinute < maxWordsPerMinute) {
+          const others = [...captionsById.values()]
+            .filter((c) => c.videoId !== u.videoId && c.wordsPerMinute !== null)
+            .map((c) => c.wordsPerMinute as number);
           fired.set("lowNarration", {
             strength: clamp01(1 - cap.wordsPerMinute / maxWordsPerMinute),
-            detail: { ...NO_DETAIL, value: cap.wordsPerMinute, minutes: u.durationSec / 60 },
+            evidence: {
+              signal: "lowNarration",
+              wordsPerMinute: cap.wordsPerMinute,
+              minutes: u.durationSec / 60,
+              channelMedianWpm: others.length ? median(others) : null,
+              targetWpm: maxWordsPerMinute,
+            },
           });
         }
       }
@@ -511,7 +706,7 @@ export function scoreChannel(input: RiskInput): RiskResult {
     const reasons: Reason[] = [];
     for (const [id, f] of fired) {
       got += W[id] * f.strength;
-      reasons.push({ signal: id, strength: f.strength, message: MESSAGES[id](f.detail), fix: TEXT[id].fix });
+      reasons.push({ signal: id, strength: f.strength, message: messageFor(f.evidence), fix: fixFor(f.evidence), evidence: f.evidence });
     }
     reasons.sort((a, b) => W[b.signal] * b.strength - W[a.signal] * a.strength || (a.signal < b.signal ? -1 : 1));
     const score = total > 0 ? Math.round((got / total) * 100) : 0;
@@ -589,13 +784,6 @@ export function scoreChannel(input: RiskInput): RiskResult {
   const basis = reviewed.length > 0 ? reviewed : videos;
   const overallScore = basis.length ? Math.round(basis.reduce((a, v) => a + v.score, 0) / basis.length) : 0;
 
-  const spread = new Map<SignalId, number>();
-  for (const v of videos) for (const r of v.reasons) if (r.strength >= 0.5) spread.set(r.signal, (spread.get(r.signal) ?? 0) + 1);
-  const topIssues = [...spread.entries()]
-    .sort((a, b) => b[1] * W[b[0]] - a[1] * W[a[0]] || (a[0] < b[0] ? -1 : 1))
-    .slice(0, 3)
-    .map(([id, count]) => `${TEXT[id].headline} (${count} of ${videos.length} videos).`);
-
   const { medium, high } = RISK_CONFIG.levels;
   const levels: LevelRange[] = [
     { level: "low", from: 0, to: medium - 1 },
@@ -661,6 +849,13 @@ export function scoreChannel(input: RiskInput): RiskResult {
     };
   });
 
+  // Findings: the signals that cost the channel the most points, with real numbers and examples.
+  const totalPoints = (id: SignalId) => videos.reduce((a, v) => a + exactOf(v, id), 0);
+  const findingSignals = SIGNAL_ORDER.filter((id) => totalPoints(id) > 0)
+    .sort((a, b) => totalPoints(b) - totalPoints(a) || SIGNAL_ORDER.indexOf(a) - SIGNAL_ORDER.indexOf(b))
+    .slice(0, 5);
+  const findings: Finding[] = findingSignals.map((id) => buildFinding(id, videos, uploadsById, uploads.length, exactOf));
+
   const avoid: AvoidItem[] = SIGNAL_ORDER.filter((id) => videos.some((v) => v.reasons.some((r) => r.signal === id)))
     .sort((a, b) => W[b] - W[a] || SIGNAL_ORDER.indexOf(a) - SIGNAL_ORDER.indexOf(b))
     .map((id) => ({ signal: id, text: avoidText(id) }));
@@ -670,7 +865,7 @@ export function scoreChannel(input: RiskInput): RiskResult {
     summary: {
       overallLevel: levelOf(overallScore),
       overallScore,
-      topIssues,
+      findings,
       levels,
       scoreExplanation,
       signalBreakdown,

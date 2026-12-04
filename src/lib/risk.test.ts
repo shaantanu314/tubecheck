@@ -70,8 +70,8 @@ describe("scoreChannel", () => {
   it("scores a templated compilation channel high with fix suggestions", () => {
     const { videos, summary } = scoreChannel({ uploads: templatedChannel() });
     expect(summary.overallLevel).toBe("high");
-    expect(summary.topIssues.length).toBeGreaterThan(0);
-    expect(summary.topIssues.length).toBeLessThanOrEqual(3);
+    expect(summary.findings.length).toBeGreaterThan(0);
+    expect(summary.findings.length).toBeLessThanOrEqual(5);
     const worst = videos[0];
     expect(worst.level).toBe("high");
     const signals = worst.reasons.map((r) => r.signal);
@@ -82,9 +82,10 @@ describe("scoreChannel", () => {
       expect(r.message.length).toBeGreaterThan(10);
       expect(r.fix.length).toBeGreaterThan(10);
     }
-    expect(worst.reasons.find((r) => r.signal === "titleTemplate")!.fix).toBe(
-      "Rewrite the title so it describes this episode, not the series template.",
-    );
+    // The fix is written for this video: it names what sets the title apart from the others.
+    const titleFix = worst.reasons.find((r) => r.signal === "titleTemplate")!.fix;
+    expect(titleFix).toMatch(/sets this title apart/);
+    expect(titleFix).toMatch(/Lead with what is specific to this video/);
   });
 
   it("uses captions when given: duplicate transcripts and low narration raise the score", () => {

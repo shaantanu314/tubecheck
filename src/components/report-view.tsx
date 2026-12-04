@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { evidenceLines } from "@/lib/evidence";
 import {
   buildReportMarkdown,
   DISCLAIMER,
@@ -179,6 +180,18 @@ function VideoCard({ row }: { row: ReportRow }) {
                 <p className="text-muted">
                   <span className="font-medium text-foreground">Fix:</span> {r.fix}
                 </p>
+                <details className="mt-1 text-xs">
+                  <summary className="cursor-pointer rounded-lg py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                    See evidence
+                  </summary>
+                  <ul className="mt-1 flex list-disc flex-col gap-0.5 pl-5 text-muted">
+                    {evidenceLines(r.evidence).map((line, i) => (
+                      <li key={i} className="break-words">
+                        {line}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               </li>
             ))}
           </ul>
@@ -267,14 +280,31 @@ export function ReportView({
           </ul>
         </div>
         <div>
-          <h4 className="text-sm font-semibold">Top issues</h4>
-          {summary.topIssues.length === 0 ? (
+          <h4 className="text-sm font-semibold">What we noticed</h4>
+          {summary.findings.length === 0 ? (
             <p className="text-sm text-muted">No widespread issues found.</p>
           ) : (
-            <ol className="mt-1 list-decimal pl-5 text-sm">
-              {summary.topIssues.map((t) => (
-                <li key={t} className="break-words">
-                  {t}
+            <ol className="mt-1 flex list-decimal flex-col gap-2 pl-5 text-sm">
+              {summary.findings.map((f) => (
+                <li key={f.signal} className="break-words">
+                  <p>
+                    {f.headline}
+                    {f.formatNote ? <span className="text-muted"> {f.formatNote}</span> : null}
+                  </p>
+                  {f.examples.length > 0 && (
+                    <p className="text-muted">
+                      Look at:{" "}
+                      {f.examples.map((id, i) => {
+                        const u = uploads.find((x) => x.videoId === id);
+                        return u ? (
+                          <span key={id}>
+                            {i > 0 ? ", " : ""}
+                            <VideoTitle upload={u} />
+                          </span>
+                        ) : null;
+                      })}
+                    </p>
+                  )}
                 </li>
               ))}
             </ol>
