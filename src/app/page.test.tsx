@@ -24,7 +24,7 @@ describe("landing page", () => {
     ).toBeInTheDocument();
     const steps = screen.getByRole("region", { name: /how it works/i });
     expect(within(steps).getAllByRole("listitem")).toHaveLength(3);
-    expect(screen.getByText(/never\s+uploaded/i)).toBeInTheDocument();
+    expect(screen.getByText(/only if you click the optional AI analysis/i)).toBeInTheDocument();
     expect(
       screen.getByText(/Not affiliated with YouTube\. A risk estimate, not YouTube's\s+decision\./),
     ).toBeInTheDocument();

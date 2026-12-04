@@ -221,3 +221,22 @@ export function deriveCaptionMetrics(
     };
   });
 }
+
+/**
+ * The caption text to offer for the optional AI analysis: one excerpt (the start of the transcript) per matched
+ * video, the file with the most words winning as in `deriveCaptionMetrics`. It stays in the browser until the
+ * creator clicks "Get detailed AI analysis".
+ */
+export function deriveCaptionTexts(
+  items: readonly { videoId: string; captions: ParsedCaptions }[],
+  maxChars = 1500,
+): Record<string, string> {
+  const chosen = new Map<string, ParsedCaptions>();
+  for (const it of items) {
+    const prev = chosen.get(it.videoId);
+    if (!prev || it.captions.words > prev.words) chosen.set(it.videoId, it.captions);
+  }
+  const out: Record<string, string> = {};
+  for (const [id, c] of chosen) out[id] = c.text.slice(0, maxChars);
+  return out;
+}

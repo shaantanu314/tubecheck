@@ -202,3 +202,20 @@ describe("deriveCaptionMetrics", () => {
     expect(out[0].wordsPerMinute).toBeNull();
   });
 });
+
+describe("deriveCaptionTexts", () => {
+  it("keeps one truncated excerpt per video, preferring the file with more words", async () => {
+    const { deriveCaptionTexts } = await import("./captions");
+    const mk = (text: string) => ({ text, words: text.split(" ").length, spokenSeconds: null });
+    const out = deriveCaptionTexts(
+      [
+        { videoId: "a", captions: mk("short one") },
+        { videoId: "a", captions: mk("a much longer transcript for the same video") },
+        { videoId: "b", captions: mk("x".repeat(50)) },
+      ],
+      10,
+    );
+    expect(out.a).toBe("a much lon");
+    expect(out.b).toBe("xxxxxxxxxx");
+  });
+});

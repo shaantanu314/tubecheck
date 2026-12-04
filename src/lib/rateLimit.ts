@@ -76,26 +76,32 @@ export function createLookupLimiter(opts: {
   now?: () => number;
   perIpLimit?: number;
   dailyCap?: number;
+  /** Counter key prefix, so another feature (e.g. "ai") gets its own budget. Default: the channel lookups'. */
+  scope?: string;
+  /** What is being counted, used in the error text. Default "channel lookups". */
+  noun?: string;
 }): LookupLimiter {
   const { store, now = Date.now, perIpLimit = DEFAULT_PER_IP_LIMIT, dailyCap = DEFAULT_DAILY_CAP } = opts;
+  const keyPrefix = opts.scope ? `${opts.scope}:` : "";
+  const noun = opts.noun ?? "channel lookups";
   return {
     async check(ip) {
       const t = now();
 
       // Per IP first, so a blocked visitor never uses up the shared daily budget.
       const hourStart = Math.floor(t / HOUR_MS) * HOUR_MS;
-      const ipCount = await store.increment(`ip:${hashIp(ip)}:${hourStart}`, new Date(hourStart + 2 * HOUR_MS));
+      const ipCount = await store.increment(`${keyPrefix}ip:${hashIp(ip)}:${hourStart}`, new Date(hourStart + 2 * HOUR_MS));
       if (ipCount > perIpLimit) {
         const retryAfterSec = Math.max(1, Math.ceil((hourStart + HOUR_MS - t) / 1000));
         const minutes = Math.ceil(retryAfterSec / 60);
         throw new RateLimitError(
-          `You've reached the limit of ${perIpLimit} channel lookups per hour. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+          `You've reached the limit of ${perIpLimit} ${noun} per hour. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
           retryAfterSec,
         );
       }
 
       const dayStart = Math.floor(t / DAY_MS) * DAY_MS;
-      const dayCount = await store.increment(`day:${dayStart}`, new Date(dayStart + 2 * DAY_MS));
+      const dayCount = await store.increment(`${keyPrefix}day:${dayStart}`, new Date(dayStart + 2 * DAY_MS));
       if (dayCount > dailyCap) {
         throw new RateLimitError(
           "Daily limit reached, try again tomorrow",

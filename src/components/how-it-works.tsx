@@ -91,7 +91,7 @@ function Device() {
               </span>
             ))}
           </div>
-          <p className="mt-4 text-xs text-muted">Read in your browser, not sent anywhere.</p>
+          <p className="mt-4 text-xs text-muted">Read in your browser. Sent only if you ask for the AI analysis.</p>
         </div>
 
         {/* Screen 3: ranked fix list (the default, final state) */}

@@ -24,8 +24,8 @@ export function SiteFooter({ year }: { year: number }) {
           <h2 className="font-semibold">Good to know</h2>
           <p className="text-muted">
             <strong className="font-medium text-accent-text">Privacy:</strong>{" "}
-            caption files and Studio exports are read in your browser and never
-            uploaded.
+            caption files and Studio exports are read in your browser. Caption text
+            is sent only if you click the optional AI analysis.
           </p>
           <p className="text-muted">
             Not affiliated with YouTube. A risk estimate, not YouTube&apos;s

@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   deriveCaptionMetrics,
+  deriveCaptionTexts,
   matchCaptionToVideo,
   MAX_CAPTION_FILES,
   parseCaptionFile,
@@ -13,7 +14,8 @@ import {
 
 /**
  * Caption drop zone. Files are read with FileReader in the browser and parsed here; nothing in this
- * component makes a network request, and caption text is never sent anywhere.
+ * component makes a network request. Caption text only leaves the browser if the creator later clicks
+ * "Get detailed AI analysis" in the report (see `onTexts`).
  */
 
 type VideoOption = { videoId: string; title: string; durationSec: number };
@@ -39,11 +41,14 @@ function readAsText(file: File): Promise<string> {
 export function CaptionDropzone({
   uploads,
   onMetrics,
+  onTexts,
 }: {
   /** The channel's uploads, used to match files to videos. */
   uploads: readonly VideoOption[];
   /** Called with the derived metrics whenever files or matches change. */
   onMetrics?: (metrics: CaptionMetrics[]) => void;
+  /** Called with a short excerpt of each matched video's captions, kept in memory for the optional AI analysis. */
+  onTexts?: (texts: Record<string, string>) => void;
 }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [notice, setNotice] = useState("");
@@ -97,6 +102,18 @@ export function CaptionDropzone({
     onMetrics?.(metrics);
   }, [metrics, onMetrics]);
 
+  const texts = useMemo(
+    () =>
+      deriveCaptionTexts(
+        entries.flatMap((e) => (e.captions && e.videoId ? [{ videoId: e.videoId, captions: e.captions }] : [])),
+      ),
+    [entries],
+  );
+
+  useEffect(() => {
+    onTexts?.(texts);
+  }, [texts, onTexts]);
+
   const matched = entries.filter((e) => e.captions && e.videoId).length;
   const usable = entries.filter((e) => e.captions).length;
 
@@ -107,7 +124,7 @@ export function CaptionDropzone({
       </h2>
       <p className="text-sm text-muted">
         Download captions from YouTube Studio (Subtitles → ⋮ → Download) and drop them here. They are read in your
-        browser and never uploaded.
+        browser. They are only sent anywhere if you click &ldquo;Get detailed AI analysis&rdquo; on the report.
       </p>
 
       <label

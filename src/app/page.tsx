@@ -46,7 +46,7 @@ const faqs = [
   },
   {
     q: "Do you store my captions?",
-    a: "No. Caption files and Studio exports are parsed locally in your browser, so the files themselves stay on your device.",
+    a: "No. Caption files and Studio exports are parsed locally in your browser and we never store them. If you click the optional AI analysis, short caption excerpts, titles and descriptions are sent once to produce it, and we don't store them. They are processed by our AI provider (OpenRouter) and the model provider behind it.",
   },
   {
     q: "Do I need to sign in?",
@@ -86,8 +86,8 @@ export default function Home() {
           </h2>
           <p className="relative max-w-2xl text-lg">
             <strong className="font-semibold text-accent-text">Privacy:</strong>{" "}
-            caption files and Studio exports are read in your browser and never
-            uploaded.
+            caption files and Studio exports are read in your browser. Caption text
+            is sent only if you click the optional AI analysis.
           </p>
           <p className="relative max-w-2xl">
             Not affiliated with YouTube. A risk estimate, not YouTube&apos;s

@@ -176,3 +176,21 @@ describe("reportFileName", () => {
     expect(reportFileName("???")).toBe("tubecheck-report.md");
   });
 });
+
+describe("Markdown export with the AI analysis", () => {
+  const ai = {
+    videos: [{ videoId: "vid00000001", assessment: "Reads like *template* output.", changes: ["Name the topic."] }],
+    summary: { patterns: [{ title: "Template titles", detail: "Five share a skeleton." }], plan: ["Retitle first."], dataNote: "" },
+  };
+
+  it("adds a labelled AI section and per-video notes only when an analysis is given", () => {
+    const without = buildReportMarkdown({ channelTitle: "C", uploads, result });
+    expect(without).not.toContain("AI-written");
+    const md = buildReportMarkdown({ channelTitle: "C", uploads, result, ai });
+    expect(md).toContain("## Detailed AI analysis (AI-written, check before acting)");
+    expect(md).toContain("Template titles");
+    expect(md).toContain("Retitle first.");
+    expect(md).toContain("AI analysis (AI-written, check before acting): Reads like \\*template\\* output.");
+    expect(md).toContain("- Name the topic.");
+  });
+});

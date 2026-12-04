@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { AiPanel, AiVideoNote, type AiState } from "@/components/ai-analysis";
+import { analysisSchema, buildAnalyzeRequest, type Analysis } from "@/lib/aiTypes";
 import { evidenceLines } from "@/lib/evidence";
 import {
   buildReportMarkdown,
@@ -145,7 +147,7 @@ function FilterGroup<T extends string>({
   );
 }
 
-function VideoCard({ row }: { row: ReportRow }) {
+function VideoCard({ row, ai }: { row: ReportRow; ai?: Analysis["videos"][number] }) {
   const { upload, risk } = row;
   return (
     <li className="rounded-2xl border border-border bg-surface p-3">
@@ -162,6 +164,7 @@ function VideoCard({ row }: { row: ReportRow }) {
           </div>
         </div>
       </div>
+      {ai ? <AiVideoNote item={ai} /> : null}
       <details className="mt-2 text-sm">
         <summary className="cursor-pointer rounded-lg py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
           {risk.reasons.length === 0
@@ -205,10 +208,13 @@ export function ReportView({
   channelTitle,
   uploads,
   result,
+  captionTexts,
 }: {
   channelTitle: string;
   uploads: readonly Upload[];
   result: RiskResult;
+  /** videoId → caption text loaded in this browser. Sent only when the creator clicks the AI button. */
+  captionTexts?: Readonly<Record<string, string>>;
 }) {
   const [riskFilter, setRiskFilter] = useState<RiskFilter>("all");
   const [format, setFormat] = useState<FormatFilter>("all");
@@ -218,12 +224,57 @@ export function ReportView({
   const visible = useMemo(() => filterRows(rows, riskFilter, format), [rows, riskFilter, format]);
   const { summary } = result;
 
+  const [ai, setAi] = useState<AiState>({ status: "idle" });
+  const aiRequest = useRef(0);
+  const aiVideos = useMemo(
+    () => (ai.status === "done" ? new Map(ai.analysis.videos.map((v) => [v.videoId, v])) : null),
+    [ai],
+  );
+  const sendCount = Math.min(rows.length, 30);
+  const captionCount = rows.slice(0, sendCount).filter((r) => captionTexts?.[r.upload.videoId]).length;
+
+  async function runAi() {
+    if (ai.status === "loading") return;
+    const mine = ++aiRequest.current;
+    setAi({ status: "loading" });
+    try {
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildAnalyzeRequest({ channelTitle, rows, captionTexts })),
+      });
+      const body: unknown = await res.json().catch(() => null);
+      if (mine !== aiRequest.current) return;
+      const analysis = (body as { analysis?: unknown } | null)?.analysis;
+      const parsed = res.ok ? analysisSchema.safeParse(analysis) : null;
+      if (parsed?.success) {
+        setAi({ status: "done", analysis: parsed.data });
+        return;
+      }
+      const message = (body as { error?: unknown } | null)?.error;
+      setAi({
+        status: "error",
+        message:
+          typeof message === "string" && message
+            ? message
+            : "The AI analysis didn't work this time. Your report is unchanged; try again in a moment.",
+      });
+    } catch {
+      if (mine !== aiRequest.current) return;
+      setAi({
+        status: "error",
+        message: "We couldn't reach the AI analysis. Your report is unchanged; check your connection and try again.",
+      });
+    }
+  }
+
   function exportMarkdown() {
     const md = buildReportMarkdown({
       channelTitle,
       uploads,
       result,
       generatedOn: new Date().toISOString().slice(0, 10),
+      ai: ai.status === "done" ? ai.analysis : null,
     });
     const url = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" }));
     const a = document.createElement("a");
@@ -311,6 +362,8 @@ export function ReportView({
           )}
         </div>
       </div>
+
+      <AiPanel state={ai} videoCount={sendCount} captionCount={captionCount} onRun={() => void runAi()} />
 
       <section aria-labelledby="plan-h" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4">
         <h3 id="plan-h" className="text-lg font-semibold">
@@ -418,7 +471,7 @@ export function ReportView({
         ) : (
           <ul className="flex flex-col gap-3" aria-label="Ranked videos">
             {visible.map((r) => (
-              <VideoCard key={r.upload.videoId} row={r} />
+              <VideoCard key={r.upload.videoId} row={r} ai={aiVideos?.get(r.upload.videoId)} />
             ))}
           </ul>
         )}

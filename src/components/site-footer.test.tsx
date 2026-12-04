@@ -11,7 +11,7 @@ describe("<SiteFooter />", () => {
     expect(screen.getByRole("link", { name: "Check my channel" })).toHaveAttribute("href", "/check");
     expect(screen.getByRole("link", { name: "How it works" })).toHaveAttribute("href", "/#how-it-works");
     expect(screen.getByText(/Not affiliated with YouTube/)).toBeInTheDocument();
-    expect(screen.getByText(/never\s+uploaded/)).toBeInTheDocument();
+    expect(screen.getByText(/only if you click the optional AI analysis/)).toBeInTheDocument();
     expect(screen.getByText(/© 2031 Tube Check/)).toBeInTheDocument();
   });
 });

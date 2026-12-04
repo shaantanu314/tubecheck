@@ -194,7 +194,7 @@ export function Hero() {
                 See how it works
               </Link>
             </div>
-            <p className="text-sm text-muted">Your captions stay in your browser.</p>
+            <p className="text-sm text-muted">Your captions stay in your browser unless you ask for AI analysis.</p>
           </div>
         </div>
 

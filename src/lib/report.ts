@@ -3,11 +3,15 @@
  * Pure TypeScript with no Node, DB or network imports, so it runs in the browser and nothing leaves the device.
  */
 import { evidenceLines } from "./evidence";
+import type { Analysis } from "./aiTypes";
 import type { Level, PlanStep, RiskResult, SignalBreakdown, VideoRisk } from "./risk";
 import type { Upload } from "./youtube";
 
 export const DISCLAIMER =
   "Estimate based on YouTube's published policies. Not affiliated with YouTube; not a monetization decision.";
+
+/** Shown wherever AI-written text appears (screen and export). */
+export const AI_LABEL = "AI-written, check before acting";
 
 export type ReportRow = { upload: Upload; risk: VideoRisk };
 
@@ -99,8 +103,11 @@ export function buildReportMarkdown(args: {
   result: RiskResult;
   /** Shown under the title; pass for deterministic output in tests. */
   generatedOn?: string;
+  /** The optional AI analysis; when present it is added to the export, clearly labelled. */
+  ai?: Analysis | null;
 }): string {
   const { channelTitle, uploads, result } = args;
+  const aiByVideo = new Map((args.ai?.videos ?? []).map((v) => [v.videoId, v]));
   const { summary } = result;
   const rows = reportRows(uploads, result);
   const reviewer = reviewerRows(rows);
@@ -150,6 +157,17 @@ export function buildReportMarkdown(args: {
   });
   lines.push("");
 
+  if (args.ai) {
+    const { summary: s } = args.ai;
+    lines.push(`## Detailed AI analysis (${AI_LABEL})`, "");
+    if (s.dataNote) lines.push(escapeInline(s.dataNote), "");
+    lines.push("### The biggest patterns", "");
+    s.patterns.forEach((p, i) => lines.push(`${i + 1}. **${escapeInline(p.title)}.** ${escapeInline(p.detail)}`));
+    lines.push("", "### AI plan, in order", "");
+    s.plan.forEach((step, i) => lines.push(`${i + 1}. ${escapeInline(step)}`));
+    lines.push("");
+  }
+
   lines.push("## Keep avoiding", "");
   if (summary.avoid.length === 0) lines.push("Nothing flagged. Keep titles, descriptions and lengths varied.");
   for (const a of summary.avoid) lines.push(`- ${a.text}`);
@@ -186,6 +204,12 @@ export function buildReportMarkdown(args: {
       }
     }
     if (r.risk.reasons.length > 0) lines.push("");
+    const note = aiByVideo.get(r.upload.videoId);
+    if (note) {
+      lines.push(`AI analysis (${AI_LABEL}): ${escapeInline(note.assessment)}`, "", "Changes to make:", "");
+      for (const c of note.changes) lines.push(`- ${escapeInline(c)}`);
+      lines.push("");
+    }
   });
 
   lines.push("---", "", DISCLAIMER, "");

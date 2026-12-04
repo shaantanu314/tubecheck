@@ -22,7 +22,7 @@ describe("<Hero>", () => {
     expect(screen.getByText(/before you apply or appeal/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /check my channel/i })).toHaveAttribute("href", "/check");
     expect(screen.getByRole("link", { name: /see how it works/i })).toHaveAttribute("href", "/#how-it-works");
-    expect(screen.getByText("Your captions stay in your browser.")).toBeInTheDocument();
+    expect(screen.getByText("Your captions stay in your browser unless you ask for AI analysis.")).toBeInTheDocument();
   });
 
   it("describes the decorative scan mock in text and hides the mock itself", () => {
