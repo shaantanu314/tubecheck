@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { AiPanel, AiVideoNote, type AiState } from "@/components/ai-analysis";
+import type { ActionItem } from "@/lib/actionItems";
 import { analysisSchema, buildAnalyzeRequest, type Analysis } from "@/lib/aiTypes";
 import { evidenceLines } from "@/lib/evidence";
 import {
@@ -208,11 +209,14 @@ export function ReportView({
   channelTitle,
   uploads,
   result,
+  actionItems,
   captionTexts,
 }: {
   channelTitle: string;
   uploads: readonly Upload[];
   result: RiskResult;
+  /** Saved action items (dashboard): the open ones are included in the Markdown export. */
+  actionItems?: readonly ActionItem[];
   /** videoId → caption text loaded in this browser. Sent only when the creator clicks the AI button. */
   captionTexts?: Readonly<Record<string, string>>;
 }) {
@@ -274,6 +278,7 @@ export function ReportView({
       uploads,
       result,
       generatedOn: new Date().toISOString().slice(0, 10),
+      actionItems,
       ai: ai.status === "done" ? ai.analysis : null,
     });
     const url = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" }));

@@ -1,6 +1,7 @@
 import { ObjectId, type Db, type Filter } from "mongodb";
 import {
   SCAN_LIMITS,
+  readSavedResult,
   scanIdSchema,
   type ChannelRow,
   type SaveScanInput,
@@ -8,7 +9,15 @@ import {
   type ScanListItem,
   type SignalMetric,
 } from "./scanTypes";
-import type { Level, RiskResult } from "./risk";
+import {
+  ACTION_LIMITS,
+  deriveActionItems,
+  type ActionItem,
+  type ActionItemUpdate,
+  type ActionStatus,
+  type DerivedItem,
+} from "./actionItems";
+import type { Level, RiskResult, SignalId } from "./risk";
 import type { Upload } from "./youtube";
 
 /**
@@ -46,6 +55,23 @@ type ScanDoc = {
   bytes?: number;
 };
 
+type ItemDoc = {
+  _id?: ObjectId;
+  userId: string;
+  channelId: string;
+  key: string;
+  signal: SignalId;
+  signals?: SignalId[];
+  videoIds: string[];
+  title: string;
+  detail: string;
+  impact: number;
+  status: ActionStatus;
+  note: string;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
 export class StorageLimitError extends Error {
   constructor() {
     super("You've reached your storage limit for saved scans. Delete old scans or channels, then save again.");
@@ -70,13 +96,41 @@ export type ScanStore = {
   deleteScan(userId: string, scanId: string): Promise<boolean>;
   /** True when this user had the channel. Deletes its scans too. */
   removeChannel(userId: string, channelId: string): Promise<boolean>;
+  /** The channel's action items, biggest impact first. */
+  listActionItems(userId: string, channelId: string): Promise<ActionItem[]>;
+  /** Changes the status and/or note of one of this user's items; null when it isn't theirs. */
+  updateActionItem(userId: string, itemId: string, patch: ActionItemUpdate): Promise<ActionItem | null>;
+  /**
+   * For a channel saved before action items existed: when it has a latest scan but no items yet, derives and stores them
+   * (idempotent, scoped to the user). Returns the channel's items either way.
+   */
+  ensureActionItems(userId: string, channelId: string): Promise<ActionItem[]>;
 };
+
+function toItem(d: ItemDoc): ActionItem {
+  return {
+    id: String(d._id),
+    channelId: d.channelId,
+    key: d.key,
+    signal: d.signal,
+    signals: d.signals ?? [d.signal],
+    videoIds: d.videoIds,
+    title: d.title,
+    detail: d.detail,
+    impact: d.impact,
+    status: d.status,
+    note: d.note,
+    createdAt: iso(d.createdAt),
+    updatedAt: iso(d.updatedAt),
+  };
+}
 
 const iso = (d: Date) => d.toISOString();
 
 export function mongoScanStore(db: Db): ScanStore {
   const channels = db.collection<ChannelDoc>("channels");
   const scans = db.collection<ScanDoc>("scans");
+  const items = db.collection<ItemDoc>("action_items");
 
   /**
    * Points the channel row at its newest remaining scan. When none is left the row is removed, but only if it still
@@ -85,7 +139,8 @@ export function mongoScanStore(db: Db): ScanStore {
   async function refreshChannel(userId: string, channelId: string, removedScanId: string) {
     const latest = await scans.findOne({ userId, channelId }, { sort: { scannedAt: -1 } });
     if (!latest) {
-      await channels.deleteOne({ userId, channelId, lastScanId: removedScanId });
+      const gone = await channels.deleteOne({ userId, channelId, lastScanId: removedScanId });
+      if (gone.deletedCount > 0) await items.deleteMany({ userId, channelId });
       return;
     }
     await channels.updateOne(
@@ -100,6 +155,46 @@ export function mongoScanStore(db: Db): ScanStore {
         },
       },
     );
+  }
+
+  /**
+   * Stores derived items: a problem that is already an item (same key) is updated in place and keeps its status and
+   * note, so saving again never duplicates it. Then trims the channel to `perChannel` items by dropping the oldest
+   * untouched ones that this scan no longer reports, so the list never silently hides items.
+   */
+  async function upsertItems(userId: string, channelId: string, derived: DerivedItem[], now: Date) {
+    if (derived.length === 0) return;
+    await items.bulkWrite(
+      derived.map((d) => ({
+        updateOne: {
+          filter: { userId, channelId, key: d.key },
+          update: {
+            $set: { signal: d.signal, signals: d.signals, videoIds: d.videoIds, title: d.title, detail: d.detail, impact: d.impact, updatedAt: now },
+            $setOnInsert: { status: "todo" as const, note: "", createdAt: now },
+          },
+          upsert: true,
+        },
+      })),
+      { ordered: false },
+    );
+    const total = await items.countDocuments({ userId, channelId });
+    if (total > ACTION_LIMITS.perChannel) {
+      const drop = await items
+        .find({ userId, channelId, key: { $nin: derived.map((d) => d.key) } }, { projection: { _id: 1 } })
+        .sort({ updatedAt: 1 })
+        .limit(total - ACTION_LIMITS.perChannel)
+        .toArray();
+      if (drop.length > 0) await items.deleteMany({ userId, channelId, _id: { $in: drop.map((d) => d._id!) } });
+    }
+  }
+
+  async function listItems(userId: string, channelId: string): Promise<ActionItem[]> {
+    const rows = await items
+      .find({ userId, channelId })
+      .sort({ impact: -1, createdAt: 1 })
+      .limit(ACTION_LIMITS.perChannel)
+      .toArray();
+    return rows.map(toItem);
   }
 
   return {
@@ -153,6 +248,15 @@ export function mongoScanStore(db: Db): ScanStore {
         // Two first saves for the same channel can race on the unique index; the second then just compares dates.
         if ((err as { code?: number }).code === 11000) await bump();
         else throw err;
+      }
+
+      // Action items from this scan. A problem that is already an item (same key) is updated in place and keeps its
+      // status and note, so saving again never duplicates it. The scan is already saved, so a failure here must not
+      // make the save look failed (the next save derives the items again).
+      try {
+        await upsertItems(userId, channelId, deriveActionItems(result, input.uploads), now);
+      } catch {
+        // See above.
       }
 
       // Keep the newest few scans of this channel.
@@ -230,8 +334,31 @@ export function mongoScanStore(db: Db): ScanStore {
     async removeChannel(userId, channelId) {
       // Scans first, then the row: a save running at the same time can't leave a card with no scans behind.
       const removedScans = await scans.deleteMany({ userId, channelId });
+      await items.deleteMany({ userId, channelId });
       const had = await channels.deleteOne({ userId, channelId });
       return had.deletedCount > 0 || removedScans.deletedCount > 0;
+    },
+
+    listActionItems: listItems,
+
+    async ensureActionItems(userId, channelId) {
+      const existing = await listItems(userId, channelId);
+      if (existing.length > 0) return existing;
+      const latest = await scans.findOne({ userId, channelId }, { sort: { scannedAt: -1 } });
+      if (!latest) return [];
+      const parsed = readSavedResult(latest);
+      if (!parsed) return [];
+      await upsertItems(userId, channelId, deriveActionItems(parsed, latest.uploads), new Date());
+      return listItems(userId, channelId);
+    },
+
+    async updateActionItem(userId, itemId, patch) {
+      if (!scanIdSchema.safeParse(itemId).success) return null;
+      const set: Partial<ItemDoc> = { updatedAt: new Date() };
+      if (patch.status !== undefined) set.status = patch.status;
+      if (patch.note !== undefined) set.note = patch.note.trim();
+      const updated = await items.findOneAndUpdate({ _id: new ObjectId(itemId), userId }, { $set: set }, { returnDocument: "after" });
+      return updated ? toItem(updated) : null;
     },
   };
 }

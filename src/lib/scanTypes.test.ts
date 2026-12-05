@@ -42,6 +42,21 @@ describe("buildSaveScanInput / saveScanSchema", () => {
     expect(saveScanSchema.safeParse(body).success).toBe(true);
   });
 
+  it("checks the channel plan steps that action items are built from", () => {
+    const ok = input();
+    const step = ok.result.summary.plan[0];
+    const withStep = (patch: Record<string, unknown>) => ({ ...ok, result: { ...ok.result, summary: { ...ok.result.summary, plan: [{ ...step, ...patch }] } } });
+    expect(saveScanSchema.safeParse(withStep({})).success).toBe(true);
+    expect(saveScanSchema.safeParse(withStep({ headline: "x".repeat(301) })).success).toBe(false);
+    expect(saveScanSchema.safeParse(withStep({ action: 5 })).success).toBe(false);
+    expect(saveScanSchema.safeParse(withStep({ videosAffected: -1 })).success).toBe(false);
+    expect(saveScanSchema.safeParse(withStep({ videosAffected: 1.5 })).success).toBe(false);
+    expect(saveScanSchema.safeParse(withStep({ startWith: Array(11).fill("v") })).success).toBe(false);
+    expect(saveScanSchema.safeParse(withStep({ startWith: [{ $ne: 1 }] })).success).toBe(false);
+    expect(saveScanSchema.safeParse(withStep({ scoreAfter: 101 })).success).toBe(false);
+    expect(saveScanSchema.safeParse(withStep({ levelAfter: "extreme" })).success).toBe(false);
+  });
+
   it("rejects bad ids, empty or oversized lists and malformed results", () => {
     const ok = input();
     expect(saveScanSchema.safeParse({ ...ok, channelId: "../etc" }).success).toBe(false);

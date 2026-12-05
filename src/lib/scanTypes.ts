@@ -102,7 +102,19 @@ const resultSchema = z.looseObject({
     overallLevel: level,
     overallScore: score,
     signalBreakdown: z.array(channelSignalSchema).max(12),
-    plan: z.array(z.looseObject({ signal })).max(12),
+    plan: z
+      .array(
+        z.looseObject({
+          signal,
+          headline: text(300),
+          action: text(1000),
+          videosAffected: z.number().int().min(0),
+          startWith: z.array(z.string().min(1).max(32)).max(10),
+          scoreAfter: score,
+          levelAfter: level,
+        }),
+      )
+      .max(12),
     avoid: z.array(z.looseObject({ signal })).max(12),
     levels: z.array(z.looseObject({ level, from: z.number(), to: z.number() })).max(3),
     scoreExplanation: text(1000),

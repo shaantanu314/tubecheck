@@ -2,6 +2,7 @@
  * Report helpers for Tube Check: joins risk results to uploads, filters them and builds the Markdown export.
  * Pure TypeScript with no Node, DB or network imports, so it runs in the browser and nothing leaves the device.
  */
+import { impactText, type ActionItem } from "./actionItems";
 import { evidenceLines } from "./evidence";
 import type { Analysis } from "./aiTypes";
 import type { Level, PlanStep, RiskResult, SignalBreakdown, VideoRisk } from "./risk";
@@ -103,6 +104,8 @@ export function buildReportMarkdown(args: {
   result: RiskResult;
   /** Shown under the title; pass for deterministic output in tests. */
   generatedOn?: string;
+  /** The channel's saved action items (dashboard only); the open ones are added to the export. */
+  actionItems?: readonly ActionItem[];
   /** The optional AI analysis; when present it is added to the export, clearly labelled. */
   ai?: Analysis | null;
 }): string {
@@ -172,6 +175,23 @@ export function buildReportMarkdown(args: {
   if (summary.avoid.length === 0) lines.push("Nothing flagged. Keep titles, descriptions and lengths varied.");
   for (const a of summary.avoid) lines.push(`- ${a.text}`);
   lines.push("");
+
+  const open = (args.actionItems ?? []).filter((i) => i.status === "todo").sort((a, b) => b.impact - a.impact);
+  if (args.actionItems) {
+    lines.push("## Open action items", "");
+    if (open.length === 0) lines.push("Nothing left to do.");
+    for (const item of open) {
+      lines.push(`- [ ] **${escapeMd(item.title)}** (${impactText(item.impact)}). ${escapeMd(item.detail)}`);
+      const vids = item.videoIds
+        .map((id) => byId.get(id))
+        .filter((u): u is Upload => !!u)
+        .map((u) => `[${escapeMd(u.title)}](${videoUrl(u.videoId)})`)
+        .join(", ");
+      if (vids) lines.push(`  - Videos: ${vids}`);
+      if (item.note) lines.push(`  - Note: ${escapeMd(item.note)}`);
+    }
+    lines.push("");
+  }
 
   lines.push("## Reviewer is likely to look at these first", "");
   if (reviewer.length === 0) lines.push("No videos picked.");

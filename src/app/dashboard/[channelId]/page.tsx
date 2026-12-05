@@ -3,11 +3,12 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { DeleteButton } from "@/components/delete-button";
 import { RiskChip } from "@/components/risk-chip";
-import { SavedReport } from "@/components/saved-report";
+import { ChannelWorkspace } from "@/components/channel-workspace";
+import { looksFixedKeys, type ActionItem } from "@/lib/actionItems";
 import { getDb } from "@/lib/db";
 import { formatScanDate } from "@/lib/scanFormat";
 import { mongoScanStore } from "@/lib/scans";
-import { channelIdSchema, scanIdSchema, type SavedScan, type ScanListItem } from "@/lib/scanTypes";
+import { channelIdSchema, readSavedResult, scanIdSchema, type SavedScan, type ScanListItem } from "@/lib/scanTypes";
 import { requirePageUser } from "@/lib/session";
 
 export const metadata = { title: "Channel history — Tube Check" };
@@ -22,12 +23,25 @@ async function History({ params, searchParams }: Props) {
 
   let list: ScanListItem[];
   let selected: SavedScan | null = null;
+  let items: ActionItem[] = [];
+  let looksFixed: string[] = [];
   try {
     const store = mongoScanStore(await getDb());
     list = await store.listScans(user.id, channelId);
     const wanted = Array.isArray(scan) ? scan[0] : scan;
     const id = wanted && scanIdSchema.safeParse(wanted).success && list.some((s) => s.id === wanted) ? wanted : list[0]?.id;
     selected = id ? await store.getScan(user.id, id) : null;
+
+    // Action items (derived now for a channel saved before they existed), and which open ones no longer show up in the
+    // LATEST scan, whichever scan is on screen.
+    items = await store.ensureActionItems(user.id, channelId);
+    try {
+      const latest = list[0] && selected && list[0].id !== selected.id ? await store.getScan(user.id, list[0].id) : selected;
+      const result = latest ? readSavedResult(latest) : null; // a scan from an older scorer is skipped, not trusted
+      if (result) looksFixed = [...looksFixedKeys(items, result)];
+    } catch {
+      // The hint is optional: the items themselves still show.
+    }
   } catch {
     return (
       <p role="alert" className="rounded-xl bg-risk-high-soft px-4 py-3 text-sm text-risk-high">
@@ -68,7 +82,7 @@ async function History({ params, searchParams }: Props) {
         </ul>
       </section>
       <p className="text-sm text-muted">Showing the scan from {formatScanDate(selected.scannedAt)}.</p>
-      <SavedReport scan={selected} />
+      <ChannelWorkspace key={`${list[0].id}:${selected.id}`} scan={selected} initialItems={items} looksFixed={looksFixed} />
     </>
   );
 }

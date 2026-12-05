@@ -64,6 +64,11 @@ export async function createIndexes(db: Db): Promise<void> {
       { key: { userId: 1, scannedAt: -1 }, name: "userId_scannedAt" },
       { key: { userId: 1, channelId: 1, scannedAt: -1 }, name: "userId_channelId_scannedAt" },
     ]),
+    // Action items: one per problem (key) per channel per user.
+    db.collection("action_items").createIndexes([
+      { key: { userId: 1, channelId: 1, key: 1 }, name: "userId_channelId_key_unique", unique: true },
+      { key: { userId: 1, channelId: 1, impact: -1 }, name: "userId_channelId_impact" },
+    ]),
     // Better Auth's collections (names are its defaults). One account per email, one row per session token,
     // and expired sessions are removed by MongoDB itself.
     db.collection("user").createIndexes([{ key: { email: 1 }, name: "email_unique", unique: true }]),

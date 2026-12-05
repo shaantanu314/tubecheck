@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { updateActionItemSchema } from "./actionItems";
 import { RateLimitError } from "./rateLimit";
 import { ChannelLimitError, StorageLimitError, type ScanStore } from "./scans";
 import { channelIdSchema, SCAN_LIMITS, saveScanSchema, scanIdSchema } from "./scanTypes";
@@ -74,6 +75,27 @@ export async function handleRemoveChannel(request: Request, channelId: string, d
     if (!channelIdSchema.safeParse(channelId).success) return json({ error: "Channel not found." }, 404);
     const removed = await (await deps.store()).removeChannel(user.id, channelId);
     return removed ? json({ ok: true }) : json({ error: "Channel not found." }, 404);
+  } catch (err) {
+    return failure(err);
+  }
+}
+
+export async function handleUpdateActionItem(request: Request, itemId: string, deps: ScanApiDeps): Promise<Response> {
+  try {
+    const user = await deps.requireUser(request.headers);
+    if (!scanIdSchema.safeParse(itemId).success) return json({ error: "Action item not found." }, 404);
+    const text = await readLimited(request, 5_000);
+    if (text === null) return json({ error: "That update is too large." }, 413);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      return json({ error: "We couldn't read that request." }, 400);
+    }
+    const parsed = updateActionItemSchema.safeParse(raw);
+    if (!parsed.success) return json({ error: "That update doesn't look right." }, 400);
+    const item = await (await deps.store()).updateActionItem(user.id, itemId, parsed.data);
+    return item ? json({ item }) : json({ error: "Action item not found." }, 404);
   } catch (err) {
     return failure(err);
   }

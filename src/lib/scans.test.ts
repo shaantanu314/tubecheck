@@ -3,6 +3,7 @@ import { ObjectId, type Db } from "mongodb";
 import { describe, expect, it } from "vitest";
 import { result, uploads } from "@/test/reportFixture";
 import { useTestDb } from "@/test/db";
+import { ACTION_LIMITS } from "./actionItems";
 import { createIndexes } from "./db";
 import { ChannelLimitError, mongoScanStore, StorageLimitError } from "./scans";
 import { buildSaveScanInput, SCAN_LIMITS } from "./scanTypes";
@@ -36,6 +37,9 @@ describe("mongoScanStore scopes every query to the user (fake database)", () => 
       lastLevel: "medium",
       uploads: [],
       result: {},
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      videoIds: [],
     };
     const cursor = () => {
       const c = { sort: () => c, skip: () => c, limit: () => c, project: () => c, toArray: async () => [doc] };
@@ -60,6 +64,11 @@ describe("mongoScanStore scopes every query to the user (fake database)", () => 
           findOneAndDelete: rec("findOneAndDelete", Promise.resolve(doc)),
           deleteOne: rec("deleteOne", Promise.resolve({ deletedCount: 1 })),
           deleteMany: rec("deleteMany", Promise.resolve({ deletedCount: 1 })),
+          findOneAndUpdate: rec("findOneAndUpdate", Promise.resolve(doc)),
+          bulkWrite: async (ops: { updateOne: { filter: Record<string, unknown> } }[]) => {
+            for (const o of ops) calls.push({ col, op: "bulkWrite", filter: o.updateOne.filter });
+            return {};
+          },
         };
       },
     };
@@ -75,8 +84,12 @@ describe("mongoScanStore scopes every query to the user (fake database)", () => 
     await store.listScans("u1", "UCa");
     await store.getScan("u1", scanId);
     await store.deleteScan("u1", scanId);
+    await store.listActionItems("u1", "UCa");
+    await store.updateActionItem("u1", scanId, { status: "done" });
     await store.removeChannel("u1", "UCa");
     expect(calls.length).toBeGreaterThan(10);
+    expect(calls.some((c) => c.col === "action_items" && c.op === "bulkWrite")).toBe(true);
+    expect(calls.some((c) => c.col === "action_items" && c.op === "findOneAndUpdate")).toBe(true);
     for (const c of calls.filter((x) => x.op !== "insertOne")) {
       expect(c.filter, `${c.col}.${c.op}`).toHaveProperty("userId", "u1");
     }
@@ -93,6 +106,7 @@ describe("mongoScanStore scopes every query to the user (fake database)", () => 
     const store = mongoScanStore(db);
     expect(await store.getScan("u1", "not-an-id")).toBeNull();
     expect(await store.deleteScan("u1", "{ $ne: null }")).toBe(false);
+    expect(await store.updateActionItem("u1", "{ $ne: null }", { status: "done" })).toBeNull();
     expect(calls).toHaveLength(0);
   });
 });
@@ -194,6 +208,97 @@ describe.skipIf(!process.env.MONGODB_URI_TEST)("mongoScanStore (database)", () =
     await expect(store().save(user, input("UCoverflow", 10))).rejects.toBeInstanceOf(ChannelLimitError);
     await expect(store().save(user, input("UCch0", 20))).resolves.toBeDefined();
   }, 120_000);
+
+  describe("action items", () => {
+    it("derives items when a scan is saved and doesn't duplicate them when it is saved again", async () => {
+      const user = `user-${Math.random()}`;
+      await createIndexes(getDb());
+      await store().save(user, input("UCitems", 61));
+      const first = await store().listActionItems(user, "UCitems");
+      expect(first.length).toBeGreaterThan(0);
+      expect(first.every((i) => i.status === "todo" && i.note === "")).toBe(true);
+      await tick();
+      await store().save(user, input("UCitems", 55));
+      const second = await store().listActionItems(user, "UCitems");
+      expect(second.map((i) => i.key).sort()).toEqual(first.map((i) => i.key).sort());
+      expect(second.map((i) => i.id).sort()).toEqual(first.map((i) => i.id).sort());
+      expect(await getDb().collection("action_items").countDocuments({ userId: user })).toBe(first.length);
+    });
+
+    it("keeps status and note when the scan is saved again, and lists biggest impact first", async () => {
+      const user = `user-${Math.random()}`;
+      await store().save(user, input("UCkeep", 61));
+      const [top] = await store().listActionItems(user, "UCkeep");
+      const done = await store().updateActionItem(user, top.id, { status: "done", note: "  retitled  " });
+      expect(done).toMatchObject({ status: "done", note: "retitled" });
+      await tick();
+      await store().save(user, input("UCkeep", 61));
+      const after = await store().listActionItems(user, "UCkeep");
+      expect(after.find((i) => i.id === top.id)).toMatchObject({ status: "done", note: "retitled" });
+      const impacts = after.map((i) => i.impact);
+      expect(impacts).toEqual([...impacts].sort((a, b) => b - a));
+    });
+
+    it("user B can't change user A's items", async () => {
+      const a = `user-a-${Math.random()}`;
+      const b = `user-b-${Math.random()}`;
+      await store().save(a, input("UCaction", 61));
+      const [item] = await store().listActionItems(a, "UCaction");
+      expect(await store().updateActionItem(b, item.id, { status: "wont_fix", note: "hacked" })).toBeNull();
+      expect((await store().listActionItems(a, "UCaction")).find((i) => i.id === item.id)).toMatchObject({ status: "todo", note: "" });
+      expect(await store().listActionItems(b, "UCaction")).toHaveLength(0);
+    });
+
+    it("derives items on load for a channel saved before action items existed, and does nothing more on later loads", async () => {
+      const user = `user-${Math.random()}`;
+      await createIndexes(getDb());
+      const { scanId } = await store().save(user, input("UCold", 61));
+      await getDb().collection("action_items").deleteMany({ userId: user }); // as if it was saved before this feature
+      expect(await store().listActionItems(user, "UCold")).toHaveLength(0);
+
+      const items = await store().ensureActionItems(user, "UCold");
+      expect(items.length).toBeGreaterThan(0);
+      expect(items.every((i) => i.status === "todo")).toBe(true);
+      const again = await store().ensureActionItems(user, "UCold");
+      expect(again.map((i) => i.id).sort()).toEqual(items.map((i) => i.id).sort());
+      expect(await getDb().collection("action_items").countDocuments({ userId: user })).toBe(items.length);
+      expect(scanId).toBeDefined();
+
+      // Another user's channel with the same id is untouched, and a channel with no scans has no items.
+      expect(await store().ensureActionItems(`user-${Math.random()}`, "UCold")).toEqual([]);
+    });
+
+    it("keeps at most perChannel items by dropping the oldest ones the latest scan no longer reports", async () => {
+      const user = `user-${Math.random()}`;
+      await createIndexes(getDb());
+      const col = getDb().collection("action_items");
+      const old = new Date("2026-01-01T00:00:00Z");
+      await col.insertMany(
+        Array.from({ length: ACTION_LIMITS.perChannel }, (_, i) => ({
+          userId: user, channelId: "UCfull", key: `video:old${i}`, signal: "titleTemplate", videoIds: [`old${i}`], title: "Old", detail: "d",
+          impact: 0, status: i === 0 ? "done" : "todo", note: i === 0 ? "kept by me" : "", createdAt: new Date(old.getTime() + i), updatedAt: new Date(old.getTime() + i),
+        })),
+      );
+      await store().save(user, input("UCfull", 61));
+      const count = await col.countDocuments({ userId: user, channelId: "UCfull" });
+      expect(count).toBeLessThanOrEqual(ACTION_LIMITS.perChannel);
+      const listed = await store().listActionItems(user, "UCfull");
+      expect(listed).toHaveLength(count); // nothing is hidden by the list's own limit
+      expect(listed.some((i) => i.key.startsWith("plan:") || i.key.startsWith("video:vid"))).toBe(true); // this scan's items are kept
+    }, 60_000);
+
+    it("removing the channel, or deleting its last scan, removes its items", async () => {
+      const user = `user-${Math.random()}`;
+      await store().save(user, input("UCgone", 61));
+      await store().removeChannel(user, "UCgone");
+      expect(await store().listActionItems(user, "UCgone")).toHaveLength(0);
+
+      const { scanId } = await store().save(user, input("UCgone2", 61));
+      expect((await store().listActionItems(user, "UCgone2")).length).toBeGreaterThan(0);
+      await store().deleteScan(user, scanId);
+      expect(await store().listActionItems(user, "UCgone2")).toHaveLength(0);
+    });
+  });
 
   it("removing a channel deletes scans before the channel row", async () => {
     const user = `user-${Math.random()}`;

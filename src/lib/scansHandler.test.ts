@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { result, uploads } from "@/test/reportFixture";
 import { RateLimitError } from "./rateLimit";
 import { ChannelLimitError, StorageLimitError, type ScanStore } from "./scans";
-import { handleDeleteScan, handleRemoveChannel, handleSaveScan, type ScanApiDeps } from "./scansHandler";
+import { handleDeleteScan, handleRemoveChannel, handleSaveScan, handleUpdateActionItem, type ScanApiDeps } from "./scansHandler";
 import { buildSaveScanInput, SCAN_LIMITS } from "./scanTypes";
 import { UnauthorizedError } from "./session";
 
@@ -15,6 +15,9 @@ function fakeStore(over: Partial<ScanStore> = {}): ScanStore {
     getScan: vi.fn(async () => null),
     deleteScan: vi.fn(async () => true),
     removeChannel: vi.fn(async () => true),
+    listActionItems: vi.fn(async () => []),
+    updateActionItem: vi.fn(async () => null),
+    ensureActionItems: vi.fn(async () => []),
     ...over,
   };
 }
@@ -124,5 +127,39 @@ describe("DELETE /api/scans/[scanId] and /api/channels/[channelId]", () => {
     expect((await handleRemoveChannel(del(), "a b", deps(store))).status).toBe(404);
     expect(store.deleteScan).not.toHaveBeenCalled();
     expect(store.removeChannel).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/action-items/[itemId]", () => {
+  const patch = (b: unknown) => new Request("http://localhost/api/action-items/x", { method: "PATCH", body: typeof b === "string" ? b : JSON.stringify(b) });
+  const item = { id: SCAN, channelId: "UCabc", key: "plan:titleTemplate", signal: "titleTemplate", videoIds: [], title: "t", detail: "d", impact: 5, status: "done", note: "", createdAt: "x", updatedAt: "y" };
+
+  it("401 when signed out, without touching the store", async () => {
+    const store = fakeStore();
+    expect((await handleUpdateActionItem(patch({ status: "done" }), SCAN, deps(store, false))).status).toBe(401);
+    expect(store.updateActionItem).not.toHaveBeenCalled();
+  });
+
+  it("updates for the session user only and returns the item", async () => {
+    const store = fakeStore({ updateActionItem: vi.fn(async () => item as never) });
+    const res = await handleUpdateActionItem(patch({ status: "done", note: "ok" }), SCAN, deps(store));
+    expect(res.status).toBe(200);
+    expect((await res.json()).item.status).toBe("done");
+    expect(store.updateActionItem).toHaveBeenCalledWith("user-a", SCAN, { status: "done", note: "ok" });
+  });
+
+  it("404 when the item isn't theirs, and for malformed ids", async () => {
+    expect((await handleUpdateActionItem(patch({ status: "done" }), SCAN, deps(fakeStore()))).status).toBe(404);
+    const store = fakeStore();
+    expect((await handleUpdateActionItem(patch({ status: "done" }), "{ $ne: 1 }", deps(store))).status).toBe(404);
+    expect(store.updateActionItem).not.toHaveBeenCalled();
+  });
+
+  it("400 for invalid statuses, empty and extra fields, and bad JSON", async () => {
+    const store = fakeStore();
+    for (const bad of [{ status: "archived" }, {}, { status: "done", userId: "x" }, { note: "x".repeat(501) }, { note: 5 }, "{nope"]) {
+      expect((await handleUpdateActionItem(patch(bad), SCAN, deps(store))).status).toBe(400);
+    }
+    expect(store.updateActionItem).not.toHaveBeenCalled();
   });
 });
