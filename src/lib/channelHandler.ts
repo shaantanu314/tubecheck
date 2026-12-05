@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getChannelWithUploads, type ChannelCache } from "./channel";
+import { lookupUnits, type QuotaLedger } from "./quota";
 import { clientIp, RateLimitError, type LookupLimiter } from "./rateLimit";
 import { YouTubeError } from "./youtube";
 
@@ -10,7 +11,7 @@ const querySchema = z.object({ input: z.string().trim().min(1).max(200) });
 
 export type ChannelHandlerDeps = {
   /** Resolves the cache and limiter (both optional: without a database we work without them). */
-  open(): Promise<{ cache?: ChannelCache; limiter?: LookupLimiter }>;
+  open(): Promise<{ cache?: ChannelCache; limiter?: LookupLimiter; quota?: QuotaLedger }>;
 };
 
 export async function handleChannelRequest(request: Request, deps: ChannelHandlerDeps): Promise<Response> {
@@ -30,13 +31,15 @@ export async function handleChannelRequest(request: Request, deps: ChannelHandle
   }
 
   try {
-    const { cache, limiter } = await deps.open();
+    const { cache, limiter, quota } = await deps.open();
     const ip = clientIp(request.headers);
     const result = await getChannelWithUploads(parsed.data.input, {
       cache,
       // Runs only on a cache miss, right before YouTube is called, so cache hits are never counted.
       beforeFetch: limiter ? () => checkLimit(limiter, ip) : undefined,
     });
+    // Count what an uncached lookup spent against the day's YouTube quota (best effort: never fails the lookup).
+    if (quota && !result.cached) await quota.record(lookupUnits(result.uploads.length)).catch(() => undefined);
     return NextResponse.json(result);
   } catch (err) {
     if (err instanceof RateLimitError) {

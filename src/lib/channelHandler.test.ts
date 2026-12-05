@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChannelCache, ChannelResult } from "./channel";
 import { handleChannelRequest } from "./channelHandler";
+import { createQuotaLedger } from "./quota";
+import { memoryQuotaStore } from "@/test/quota";
 import { createLookupLimiter, type CounterStore } from "./rateLimit";
 
 const UC = "UCabcdefghijklmnopqrstuv";
@@ -113,5 +115,32 @@ describe("handleChannelRequest rate limiting", () => {
     const calls = f.mock.calls.length;
     expect((await handleChannelRequest(req(), deps)).status).toBe(429);
     expect(f.mock.calls.length).toBe(calls);
+  });
+});
+
+describe("handleChannelRequest quota ledger", () => {
+  it("records the units of an uncached lookup, and nothing for a cache hit", async () => {
+    vi.stubGlobal("fetch", youtubeFetch());
+    const store = memoryQuotaStore();
+    const quota = createQuotaLedger({ store, now: () => Date.parse("2026-12-05T20:00:00Z") });
+    const deps = { open: async () => ({ quota }) };
+    expect((await handleChannelRequest(req(), deps)).status).toBe(200);
+    expect(await quota.usedToday()).toBe(3); // 1 upload: channels.list + playlistItems + videos.list
+
+    const hit: ChannelResult = {
+      channel: { channelId: UC, title: "Chan", uploadsPlaylistId: "UUabcdefghijklmnopqrstuv" },
+      uploads: [],
+      fetchedAt: "2026-01-01T00:00:00.000Z",
+      cached: true,
+    };
+    const cache: ChannelCache = { get: async () => hit, set: async () => {} };
+    expect((await handleChannelRequest(req(), { open: async () => ({ cache, quota }) })).status).toBe(200);
+    expect(await quota.usedToday()).toBe(3);
+  });
+
+  it("keeps serving the lookup when the ledger fails", async () => {
+    vi.stubGlobal("fetch", youtubeFetch());
+    const quota = { reserve: async () => {}, usedToday: async () => 0, record: async () => Promise.reject(new Error("db down")) };
+    expect((await handleChannelRequest(req(), { open: async () => ({ quota }) })).status).toBe(200);
   });
 });

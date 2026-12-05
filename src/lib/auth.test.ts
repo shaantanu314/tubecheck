@@ -49,7 +49,7 @@ describe("config helpers", () => {
     expect(googleProviderFromEnv({})).toEqual({});
     expect(googleProviderFromEnv({ GOOGLE_CLIENT_ID: "id" })).toEqual({});
     expect(googleProviderFromEnv({ GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "s" })).toEqual({
-      google: { clientId: "id", clientSecret: "s" },
+      google: { clientId: "id", clientSecret: "s", accessType: "offline" },
     });
   });
 

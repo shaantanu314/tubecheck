@@ -26,7 +26,8 @@ export function trustedOriginsFromEnv(env: Env = process.env): string[] {
 export function googleProviderFromEnv(env: Env = process.env) {
   const clientId = env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
-  return clientId && clientSecret ? { google: { clientId, clientSecret } } : {};
+  // "offline" asks Google for a refresh token, which owner features (YouTube API calls later) need.
+  return clientId && clientSecret ? { google: { clientId, clientSecret, accessType: "offline" as const } } : {};
 }
 
 /** The Better Auth options, with the database passed in so tests can use an in-memory one. */
@@ -39,6 +40,9 @@ export function createAuth(database: Parameters<typeof betterAuth>[0]["database"
     // No password-reset or verification email yet: there is no RESEND_API_KEY (see the sign-in page).
     emailAndPassword: { enabled: true, minPasswordLength: 8, maxPasswordLength: 128 },
     socialProviders: googleProviderFromEnv(env),
+    // "Connect YouTube" links the Google account that owns the channel (with extra scopes) to the signed-in user.
+    // It may use a different email than the sign-in one, and it only ever attaches to the signed-in user.
+    account: { accountLinking: { enabled: true, allowDifferentEmails: true, trustedProviders: ["google"] } },
   });
 }
 

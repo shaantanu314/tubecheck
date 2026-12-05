@@ -81,6 +81,10 @@ export async function createIndexes(db: Db): Promise<void> {
       { key: { userId: 1 }, name: "userId_lookup" },
       { key: { providerId: 1, accountId: 1 }, name: "provider_account_unique", unique: true },
     ]),
+    // The channels a user's connected YouTube account owns: one row per user.
+    db.collection("youtube_connections").createIndexes([{ key: { userId: 1 }, name: "userId_unique", unique: true }]),
+    // Transcripts cached per user (filled by the captions feature), so disconnecting can delete them by user.
+    db.collection("caption_cache").createIndexes([{ key: { userId: 1, videoId: 1 }, name: "user_video_lookup" }]),
   ]);
 }
 

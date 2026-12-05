@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { ConnectYoutube } from "@/components/connect-youtube";
 import { DeleteButton } from "@/components/delete-button";
 import { RiskChip } from "@/components/risk-chip";
 import { Sparkline } from "@/components/sparkline";
@@ -8,6 +9,7 @@ import { formatScanDate } from "@/lib/scanFormat";
 import { mongoScanStore } from "@/lib/scans";
 import type { ChannelRow } from "@/lib/scanTypes";
 import { requirePageUser } from "@/lib/session";
+import { getYoutubeAccount } from "@/lib/youtubeAccountServer";
 
 export const metadata = { title: "My channels — Tube Check" };
 
@@ -67,12 +69,44 @@ async function Channels() {
   );
 }
 
-export default function DashboardPage() {
+type Props = { searchParams: Promise<{ youtube?: string | string[] }> };
+
+/** The Connect YouTube card. `?youtube=connect` is Google's return trip (finish the connection); `error` is a refusal. */
+async function YoutubeCard({ searchParams }: Props) {
+  const user = await requirePageUser("/dashboard");
+  const { youtube } = await searchParams;
+  const flag = Array.isArray(youtube) ? youtube[0] : youtube;
+
+  let initial: { connected: boolean; channels: { channelId: string; title: string }[] } = { connected: false, channels: [] };
+  try {
+    const c = await (await getYoutubeAccount()).status(user.id);
+    if (c) initial = { connected: true, channels: c.channels };
+  } catch {
+    // Connection status is optional here: the rest of the dashboard still works.
+  }
+  const googleReady = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+
+  return (
+    <>
+      {flag === "error" ? (
+        <p role="alert" className="rounded-xl bg-risk-high-soft px-4 py-3 text-sm text-risk-high">
+          Google didn&apos;t finish connecting your YouTube account. Try again and allow both YouTube permissions.
+        </p>
+      ) : null}
+      <ConnectYoutube initial={initial} finishing={flag === "connect"} googleReady={googleReady} />
+    </>
+  );
+}
+
+export default function DashboardPage(props: Props) {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-5 py-12 sm:py-20">
       <h1 className="text-3xl font-semibold tracking-tight">My channels</h1>
       <Suspense fallback={<p className="text-muted">Loading…</p>}>
         <Channels />
+      </Suspense>
+      <Suspense fallback={null}>
+        <YoutubeCard {...props} />
       </Suspense>
       <Link href="/check" className="font-medium text-link underline underline-offset-4">
         Check another channel
