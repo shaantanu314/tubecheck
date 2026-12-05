@@ -111,3 +111,29 @@ export function createLookupLimiter(opts: {
     },
   };
 }
+
+/** Per-user fixed hourly window, for signed-in actions (saving scans). Keys never contain anything but the opaque user id. */
+export function createUserLimiter(opts: {
+  store: CounterStore;
+  scope: string;
+  limit: number;
+  noun: string;
+  now?: () => number;
+}): { check(userId: string): Promise<void> } {
+  const { store, scope, limit, noun, now = Date.now } = opts;
+  return {
+    async check(userId) {
+      const t = now();
+      const hourStart = Math.floor(t / HOUR_MS) * HOUR_MS;
+      const count = await store.increment(`user:${scope}:${userId}:${hourStart}`, new Date(hourStart + 2 * HOUR_MS));
+      if (count > limit) {
+        const retryAfterSec = Math.max(1, Math.ceil((hourStart + HOUR_MS - t) / 1000));
+        const minutes = Math.ceil(retryAfterSec / 60);
+        throw new RateLimitError(
+          `You've reached the limit of ${limit} ${noun} per hour. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+          retryAfterSec,
+        );
+      }
+    },
+  };
+}

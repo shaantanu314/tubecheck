@@ -1,6 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { uploads } from "@/test/reportFixture";
+
+// Signed out: the report area shows the sign-in invitation and the flow makes no extra requests.
+vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: null, isPending: false }) } }));
+
 import { CheckFlow } from "./check-flow";
 
 const channel = { channelId: "UC" + "a".repeat(22), title: "Fixture Channel", uploadsPlaylistId: "UU" + "a".repeat(22) };
@@ -104,6 +108,7 @@ describe("CheckFlow", () => {
     expect(screen.getByRole("list", { name: "Ranked videos" })).toBeInTheDocument();
     expect(screen.getByText(/Not affiliated with YouTube; not a monetization decision/)).toBeInTheDocument();
 
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in?next=%2Fcheck");
     expect(f).toHaveBeenCalledTimes(1); // just the lookup
     expect(JSON.stringify(f.mock.calls)).not.toContain("secret caption");
 

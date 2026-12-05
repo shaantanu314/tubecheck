@@ -1,27 +1,81 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { DeleteButton } from "@/components/delete-button";
+import { RiskChip } from "@/components/risk-chip";
+import { Sparkline } from "@/components/sparkline";
+import { getDb } from "@/lib/db";
+import { formatScanDate } from "@/lib/scanFormat";
+import { mongoScanStore } from "@/lib/scans";
+import type { ChannelRow } from "@/lib/scanTypes";
 import { requirePageUser } from "@/lib/session";
 
-export const metadata = { title: "Dashboard — Tube Check" };
+export const metadata = { title: "My channels — Tube Check" };
 
-async function Greeting() {
+async function Channels() {
   const user = await requirePageUser("/dashboard"); // redirects to /sign-in when signed out
+  let rows: ChannelRow[];
+  try {
+    rows = await mongoScanStore(await getDb()).listChannels(user.id);
+  } catch {
+    return (
+      <p role="alert" className="rounded-xl bg-risk-high-soft px-4 py-3 text-sm text-risk-high">
+        We couldn&apos;t load your channels right now. Please try again in a moment.
+      </p>
+    );
+  }
+  if (rows.length === 0) {
+    return (
+      <div className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5">
+        <p>
+          Signed in as <span className="font-medium">{user.email}</span>. You haven&apos;t saved a scan yet.
+        </p>
+        <p className="text-muted">Check a channel while signed in and its report is saved here automatically.</p>
+        <Link href="/check" className="font-medium text-link underline underline-offset-4">
+          Check a channel
+        </Link>
+      </div>
+    );
+  }
   return (
-    <p className="text-muted">
-      Signed in as <span className="font-medium text-foreground">{user.email}</span>. Your saved scans will appear here.
-    </p>
+    <ul aria-label="My channels" className="flex flex-col gap-3">
+      {rows.map((c) => (
+        <li key={c.channelId} className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Link href={`/dashboard/${encodeURIComponent(c.channelId)}`} className="min-w-0 break-words text-lg font-semibold text-link underline underline-offset-4">
+              {c.title}
+            </Link>
+            <Sparkline scores={c.history} />
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+            <RiskChip level={c.lastLevel} />
+            <span>Score {Math.round(c.lastScore)} out of 100</span>
+            <span>Last scanned {formatScanDate(c.lastScannedAt)}</span>
+            <span>
+              {c.scanCount} scan{c.scanCount === 1 ? "" : "s"}
+            </span>
+          </div>
+          <div>
+            <DeleteButton
+              url={`/api/channels/${encodeURIComponent(c.channelId)}`}
+              label="Remove channel"
+              confirmLabel="Remove channel and its scans"
+            />
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
 export default function DashboardPage() {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-5 py-12 sm:py-20">
-      <h1 className="text-3xl font-semibold tracking-tight">Dashboard</h1>
+      <h1 className="text-3xl font-semibold tracking-tight">My channels</h1>
       <Suspense fallback={<p className="text-muted">Loading…</p>}>
-        <Greeting />
+        <Channels />
       </Suspense>
       <Link href="/check" className="font-medium text-link underline underline-offset-4">
-        Check a channel
+        Check another channel
       </Link>
     </div>
   );

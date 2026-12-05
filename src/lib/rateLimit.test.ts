@@ -3,6 +3,7 @@ import { useTestDb } from "@/test/db";
 import {
   clientIp,
   createLookupLimiter,
+  createUserLimiter,
   dailyCapFromEnv,
   hashIp,
   HOUR_MS,
@@ -118,4 +119,46 @@ describe.skipIf(!process.env.MONGODB_URI_TEST)("mongoCounterStore (database)", (
     const doc = await getDb().collection("rate_limits").findOne({ _id: "k1" as never });
     expect(doc?.expiresAt).toEqual(expiresAt);
   }, 30_000); // first connection to Atlas can take several seconds
+});
+
+describe("createUserLimiter", () => {
+  function counters() {
+    const counts = new Map<string, number>();
+    const keys: string[] = [];
+    return {
+      keys,
+      store: {
+        async increment(key: string) {
+          keys.push(key);
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+          return counts.get(key)!;
+        },
+      },
+    };
+  }
+
+  it("allows `limit` per user per hour, then throws RateLimitError with Retry-After", async () => {
+    const c = counters();
+    const now = Date.UTC(2026, 0, 1, 10, 30);
+    const limiter = createUserLimiter({ store: c.store, scope: "save-scan", limit: 2, noun: "saved scans", now: () => now });
+    await limiter.check("u1");
+    await limiter.check("u1");
+    const err = await limiter.check("u1").catch((e) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect(err.retryAfterSec).toBe(30 * 60);
+    expect(err.message).toMatch(/2 saved scans per hour/);
+  });
+
+  it("counts users and scopes separately, and starts fresh the next hour", async () => {
+    const c = counters();
+    let now = Date.UTC(2026, 0, 1, 10, 30);
+    const a = createUserLimiter({ store: c.store, scope: "a", limit: 1, noun: "x", now: () => now });
+    const b = createUserLimiter({ store: c.store, scope: "b", limit: 1, noun: "x", now: () => now });
+    await a.check("u1");
+    await a.check("u2");
+    await b.check("u1");
+    await expect(a.check("u1")).rejects.toBeInstanceOf(RateLimitError);
+    now += 60 * 60 * 1000;
+    await a.check("u1");
+  });
 });

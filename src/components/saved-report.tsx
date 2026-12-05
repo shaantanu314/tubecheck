@@ -1,0 +1,29 @@
+"use client";
+
+import { Component, type ReactNode } from "react";
+import { ReportView } from "@/components/report-view";
+import { readSavedResult, type SavedScan } from "@/lib/scanTypes";
+
+/** A saved scan shown with the same report view as a fresh check. A scan that no longer fits shows a notice, not a crash. */
+
+const NOTICE = "This scan was saved by an older version and can't be shown. Run a new check to replace it.";
+
+class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? <p role="alert" className="rounded-xl bg-surface-muted px-4 py-3 text-sm">{NOTICE}</p> : this.props.children;
+  }
+}
+
+export function SavedReport({ scan }: { scan: SavedScan }) {
+  const result = readSavedResult(scan);
+  if (!result) return <p role="alert" className="rounded-xl bg-surface-muted px-4 py-3 text-sm">{NOTICE}</p>;
+  return (
+    <Boundary>
+      <ReportView channelTitle={scan.channelTitle} uploads={scan.uploads} result={result} />
+    </Boundary>
+  );
+}

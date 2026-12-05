@@ -1,0 +1,87 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Suspense } from "react";
+import { DeleteButton } from "@/components/delete-button";
+import { RiskChip } from "@/components/risk-chip";
+import { SavedReport } from "@/components/saved-report";
+import { getDb } from "@/lib/db";
+import { formatScanDate } from "@/lib/scanFormat";
+import { mongoScanStore } from "@/lib/scans";
+import { channelIdSchema, scanIdSchema, type SavedScan, type ScanListItem } from "@/lib/scanTypes";
+import { requirePageUser } from "@/lib/session";
+
+export const metadata = { title: "Channel history — Tube Check" };
+
+type Props = { params: Promise<{ channelId: string }>; searchParams: Promise<{ scan?: string | string[] }> };
+
+async function History({ params, searchParams }: Props) {
+  const { channelId } = await params;
+  const { scan } = await searchParams;
+  if (!channelIdSchema.safeParse(channelId).success) notFound();
+  const user = await requirePageUser(`/dashboard/${encodeURIComponent(channelId)}`);
+
+  let list: ScanListItem[];
+  let selected: SavedScan | null = null;
+  try {
+    const store = mongoScanStore(await getDb());
+    list = await store.listScans(user.id, channelId);
+    const wanted = Array.isArray(scan) ? scan[0] : scan;
+    const id = wanted && scanIdSchema.safeParse(wanted).success && list.some((s) => s.id === wanted) ? wanted : list[0]?.id;
+    selected = id ? await store.getScan(user.id, id) : null;
+  } catch {
+    return (
+      <p role="alert" className="rounded-xl bg-risk-high-soft px-4 py-3 text-sm text-risk-high">
+        We couldn&apos;t load this channel right now. Please try again in a moment.
+      </p>
+    );
+  }
+  if (list.length === 0 || !selected) notFound();
+
+  return (
+    <>
+      <h1 className="min-w-0 break-words text-3xl font-semibold tracking-tight">{selected.channelTitle}</h1>
+      <section aria-labelledby="scans-h" className="flex flex-col gap-3">
+        <h2 id="scans-h" className="text-xl font-semibold">
+          Scans
+        </h2>
+        <ul aria-label="Scans" className="flex flex-col gap-2">
+          {list.map((s) => (
+            <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3">
+              <Link
+                href={`/dashboard/${encodeURIComponent(channelId)}?scan=${s.id}`}
+                aria-current={s.id === selected.id ? "page" : undefined}
+                className={`rounded-lg text-link underline underline-offset-4 ${s.id === selected.id ? "font-semibold" : ""}`}
+              >
+                {formatScanDate(s.scannedAt)}
+              </Link>
+              <span className="flex items-center gap-2 text-sm text-muted">
+                <RiskChip level={s.level} /> {Math.round(s.score)} out of 100
+              </span>
+              <DeleteButton
+                url={`/api/scans/${s.id}`}
+                label="Delete scan"
+                confirmLabel="Delete this scan"
+                afterDelete={list.length === 1 ? "/dashboard" : `/dashboard/${encodeURIComponent(channelId)}`}
+              />
+            </li>
+          ))}
+        </ul>
+      </section>
+      <p className="text-sm text-muted">Showing the scan from {formatScanDate(selected.scannedAt)}.</p>
+      <SavedReport scan={selected} />
+    </>
+  );
+}
+
+export default function ChannelPage(props: Props) {
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-5 py-12 sm:py-20">
+      <Link href="/dashboard" className="font-medium text-link underline underline-offset-4">
+        ← My channels
+      </Link>
+      <Suspense fallback={<p className="text-muted">Loading…</p>}>
+        <History {...props} />
+      </Suspense>
+    </div>
+  );
+}

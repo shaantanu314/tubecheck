@@ -3,6 +3,7 @@
 import { useCallback, useId, useRef, useState, type FormEvent } from "react";
 import { CaptionDropzone } from "@/components/caption-dropzone";
 import { ReportView } from "@/components/report-view";
+import { SaveScan } from "@/components/save-scan";
 import { StudioImport } from "@/components/studio-import";
 import { scoreChannel, type CaptionMetrics, type RiskResult, type StudioMetrics } from "@/lib/risk";
 import type { Channel, Upload } from "@/lib/youtube";
@@ -183,6 +184,7 @@ export function CheckFlow() {
               captionTexts={captionTexts}
             />
           )}
+          {report && <SaveScan channelId={lookup.channel.channelId} report={report} />}
         </div>
       )}
     </div>

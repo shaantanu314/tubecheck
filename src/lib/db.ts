@@ -55,6 +55,15 @@ export async function createIndexes(db: Db): Promise<void> {
     db.collection("rate_limits").createIndexes([
       { key: { expiresAt: 1 }, name: "expiresAt_ttl", expireAfterSeconds: 0 },
     ]),
+    // Saved scans. Every query filters by userId first, so these indexes lead with it.
+    db.collection("channels").createIndexes([
+      { key: { userId: 1, channelId: 1 }, name: "userId_channelId_unique", unique: true },
+      { key: { userId: 1, lastScannedAt: -1 }, name: "userId_lastScannedAt" },
+    ]),
+    db.collection("scans").createIndexes([
+      { key: { userId: 1, scannedAt: -1 }, name: "userId_scannedAt" },
+      { key: { userId: 1, channelId: 1, scannedAt: -1 }, name: "userId_channelId_scannedAt" },
+    ]),
     // Better Auth's collections (names are its defaults). One account per email, one row per session token,
     // and expired sessions are removed by MongoDB itself.
     db.collection("user").createIndexes([{ key: { email: 1 }, name: "email_unique", unique: true }]),
