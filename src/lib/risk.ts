@@ -190,7 +190,7 @@ export type ChannelSummary = {
   plan: PlanStep[];
   /** Forward-looking guardrails for each signal that fired anywhere. */
   avoid: AvoidItem[];
-  inputsUsed: ("uploads" | "captions" | "studio")[];
+  inputsUsed: ("uploads" | "captions" | "studio" | "analytics")[];
   /** One sentence saying which inputs were used and what was left out. */
   inputsNote: string;
   /** Channel-level numbers kept for the Channel Health dashboard. Absent on scans saved before it existed. */
@@ -209,6 +209,8 @@ export type RiskInput = {
   uploads: readonly Upload[];
   captions?: readonly CaptionMetrics[];
   studio?: readonly StudioMetrics[];
+  /** Where `studio` came from: a Studio CSV (default) or the YouTube Analytics API for a connected channel. */
+  studioSource?: "csv" | "analytics";
 };
 
 // ---------------------------------------------------------------------------
@@ -564,11 +566,16 @@ export function scoreChannel(input: RiskInput): RiskResult {
   const studioById = new Map((input.studio ?? []).map((s) => [s.videoId, s]));
   const haveCaptions = captionsById.size > 0;
   const haveStudio = studioById.size > 0;
+  const fromAnalytics = haveStudio && input.studioSource === "analytics";
   const inputsUsed: ChannelSummary["inputsUsed"] = ["uploads"];
   if (haveCaptions) inputsUsed.push("captions");
-  if (haveStudio) inputsUsed.push("studio");
+  if (haveStudio) inputsUsed.push(fromAnalytics ? "analytics" : "studio");
 
-  const used = ["public upload data", haveCaptions && "caption files", haveStudio && "your Studio export"].filter(Boolean);
+  const used = [
+    "public upload data",
+    haveCaptions && "caption files",
+    haveStudio && (fromAnalytics ? "watch time from YouTube Analytics (last 365 days)" : "your Studio export"),
+  ].filter(Boolean);
   const missing = [!haveCaptions && "caption files", !haveStudio && "a Studio export"].filter(Boolean);
   const inputsNote =
     `Based on ${used.join(", ")}.` + (missing.length ? ` Add ${missing.join(" and ")} for a more accurate result.` : "");

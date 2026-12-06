@@ -168,12 +168,15 @@ export function mongoConnectionStore(db: Db): ConnectionStore {
   };
 }
 
-/** Cached transcripts (filled by the captions feature) are per user and removed on disconnect. */
+/**
+ * Data fetched from the user's YouTube account and cached per user (transcripts, and the watch time from YouTube
+ * Analytics) is removed on disconnect.
+ */
 export function mongoCaptionCache(db: Db): CaptionCache {
-  const col = db.collection("caption_cache");
+  const cols = [db.collection("caption_cache"), db.collection("analytics_cache")];
   return {
     async deleteForUser(userId) {
-      await col.deleteMany({ userId });
+      await Promise.all(cols.map((c) => c.deleteMany({ userId })));
     },
   };
 }

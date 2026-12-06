@@ -32,5 +32,8 @@ describe.skipIf(!process.env.MONGODB_URI_TEST)("db indexes", () => {
     expect(ledger.find((i) => i.name === "updatedAt_ttl")?.expireAfterSeconds).toBe(3 * 86400);
     const connections = await db.collection("youtube_connections").indexes();
     expect(connections.find((i) => i.name === "userId_unique")?.unique).toBe(true);
+    const analytics = await db.collection("analytics_cache").indexes();
+    expect(analytics.find((i) => i.name === "user_channel_unique")?.unique).toBe(true);
+    expect(analytics.find((i) => i.name === "fetchedAt_ttl")?.expireAfterSeconds).toBe(86400);
   });
 });

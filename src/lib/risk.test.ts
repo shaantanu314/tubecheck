@@ -115,6 +115,22 @@ describe("scoreChannel", () => {
     expect(summary.inputsNote).toMatch(/Studio export/);
   });
 
+  it("says the watch time came from YouTube Analytics when it did, and still counts it as watch-time input", () => {
+    const uploads = templatedChannel();
+    const studio = uploads.slice(0, 3).map((u, i) => ({ videoId: u.videoId, watchShare: 50 - i * 10 }));
+    const fromApi = scoreChannel({ uploads, studio, studioSource: "analytics" }).summary;
+    expect(fromApi.inputsUsed).toEqual(["uploads", "analytics"]);
+    expect(fromApi.inputsNote).toMatch(/watch time from YouTube Analytics \(last 365 days\)/);
+    expect(fromApi.inputsNote).not.toMatch(/Studio export\./);
+    const fromCsv = scoreChannel({ uploads, studio }).summary;
+    expect(fromCsv.inputsUsed).toEqual(["uploads", "studio"]);
+    expect(fromCsv.inputsNote).toMatch(/your Studio export/);
+    // The source only changes the wording: the same numbers give the same scores.
+    expect(scoreChannel({ uploads, studio, studioSource: "analytics" }).videos.map((v) => v.score)).toEqual(
+      scoreChannel({ uploads, studio }).videos.map((v) => v.score),
+    );
+  });
+
   it("ignores low narration on short videos and low neighbour similarity", () => {
     const uploads = variedChannel().map((u) => ({ ...u, durationSec: 120 + Number(u.videoId.slice(-1)) * 30 }));
     const captions: CaptionMetrics[] = uploads.map((u) => ({ videoId: u.videoId, wordsPerMinute: 5, transcriptNeighbour: 0.4 }));

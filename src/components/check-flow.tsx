@@ -3,6 +3,7 @@
 import { useCallback, useId, useRef, useState, type FormEvent } from "react";
 import { CaptionDropzone } from "@/components/caption-dropzone";
 import { OwnedTranscripts } from "@/components/owned-transcripts";
+import { OwnedWatchTime } from "@/components/owned-watch-time";
 import { ReportView } from "@/components/report-view";
 import { SaveScan } from "@/components/save-scan";
 import { StudioImport } from "@/components/studio-import";
@@ -47,6 +48,7 @@ export function CheckFlow() {
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [captions, setCaptions] = useState<CaptionMetrics[]>([]);
   const [studio, setStudio] = useState<StudioMetrics[]>([]);
+  const [analytics, setAnalytics] = useState<StudioMetrics[]>([]);
   const [captionTexts, setCaptionTexts] = useState<Record<string, string>>({});
   const [fetchedTranscripts, setFetchedTranscripts] = useState<TranscriptItem[]>([]);
   const [sources, setSources] = useState<Record<string, TranscriptSource>>({});
@@ -68,6 +70,11 @@ export function CheckFlow() {
   }, []);
   const onStudio = useCallback((m: StudioMetrics[]) => {
     setStudio(m);
+    setReport(null);
+  }, []);
+
+  const onAnalytics = useCallback((m: StudioMetrics[]) => {
+    setAnalytics(m);
     setReport(null);
   }, []);
 
@@ -106,6 +113,7 @@ export function CheckFlow() {
       setFetchedTranscripts([]);
       setSources({});
       setStudio([]);
+      setAnalytics([]);
       setReport(null);
       setStatus("loaded");
     } catch {
@@ -118,8 +126,15 @@ export function CheckFlow() {
   function analyze() {
     if (!lookup) return;
     setReportKey((k) => k + 1); // a fresh report starts without the previous AI analysis
+    // A Studio CSV the creator added wins over the watch time fetched from YouTube Analytics.
+    const useCsv = studio.length > 0 || analytics.length === 0;
     setReport({
-      result: scoreChannel({ uploads: lookup.uploads, captions, studio }),
+      result: scoreChannel({
+        uploads: lookup.uploads,
+        captions,
+        studio: useCsv ? studio : analytics,
+        studioSource: useCsv ? "csv" : "analytics",
+      }),
       uploads: lookup.uploads,
       title: lookup.channel.title,
     });
@@ -187,6 +202,7 @@ export function CheckFlow() {
             fetched={fetchedTranscripts}
             onSources={setSources}
           />
+          <OwnedWatchTime channelId={lookup.channel.channelId} onMetrics={onAnalytics} overriddenByCsv={studio.length > 0} />
           <StudioImport uploads={lookup.uploads} onMetrics={onStudio} />
           <div>
             <button

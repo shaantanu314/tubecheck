@@ -88,6 +88,11 @@ export async function createIndexes(db: Db): Promise<void> {
     db.collection("youtube_connections").createIndexes([{ key: { userId: 1 }, name: "userId_unique", unique: true }]),
     // Transcripts cached per user (filled by the captions feature), so disconnecting can delete them by user.
     db.collection("caption_cache").createIndexes([{ key: { userId: 1, videoId: 1 }, name: "user_video_lookup" }]),
+    // Per-video watch time from YouTube Analytics: one row per user and channel, discarded 24h after it was fetched.
+    db.collection("analytics_cache").createIndexes([
+      { key: { userId: 1, channelId: 1 }, name: "user_channel_unique", unique: true },
+      { key: { fetchedAt: 1 }, name: "fetchedAt_ttl", expireAfterSeconds: DAY_SECONDS },
+    ]),
   ]);
 }
 

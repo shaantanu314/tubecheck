@@ -109,8 +109,13 @@ describe("CheckFlow", () => {
     expect(screen.getByText(/Not affiliated with YouTube; not a monetization decision/)).toBeInTheDocument();
 
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in?next=%2Fcheck");
-    // Only the channel lookup and the "is this my connected channel?" check (a GET with no body) go over the network.
-    expect(f.mock.calls.map((c) => String(c[0]).split("?")[0]).sort()).toEqual(["/api/channel", "/api/youtube/connection"]);
+    // Only the channel lookup and the "is this my connected channel?" checks (body-less GETs, one each from the
+    // owned-transcripts and owned-watch-time sections) go over the network.
+    expect(f.mock.calls.map((c) => String(c[0]).split("?")[0]).sort()).toEqual([
+      "/api/channel",
+      "/api/youtube/connection",
+      "/api/youtube/connection",
+    ]);
     expect(JSON.stringify(f.mock.calls)).not.toContain("secret caption");
 
     // Changing an input makes the old report stale, so it is hidden until Analyze is pressed again.

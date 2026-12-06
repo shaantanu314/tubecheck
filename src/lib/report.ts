@@ -25,6 +25,7 @@ export const INPUT_LABEL = {
   uploads: "public upload data",
   captions: "caption files",
   studio: "Studio export",
+  analytics: "watch time from YouTube Analytics (last 365 days)",
 } as const;
 
 export const STATUS_LABEL: Record<SignalBreakdown["status"], string> = {
