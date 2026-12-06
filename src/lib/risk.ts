@@ -193,6 +193,14 @@ export type ChannelSummary = {
   inputsUsed: ("uploads" | "captions" | "studio")[];
   /** One sentence saying which inputs were used and what was left out. */
   inputsNote: string;
+  /** Channel-level numbers kept for the Channel Health dashboard. Absent on scans saved before it existed. */
+  metrics?: ChannelMetrics;
+};
+
+/** Numbers the per-video results can't give back later (a clear video keeps no speaking rate), so they are saved. */
+export type ChannelMetrics = {
+  /** Median spoken words per minute over the captioned videos; `null` when no captions were provided. */
+  medianWordsPerMinute: number | null;
 };
 
 export type RiskResult = { videos: VideoRisk[]; summary: ChannelSummary };
@@ -784,6 +792,10 @@ export function scoreChannel(input: RiskInput): RiskResult {
   const basis = reviewed.length > 0 ? reviewed : videos;
   const overallScore = basis.length ? Math.round(basis.reduce((a, v) => a + v.score, 0) / basis.length) : 0;
 
+  const wpmValues = [...captionsById.values()]
+    .filter((c) => c.wordsPerMinute !== null && uploadsById.has(c.videoId))
+    .map((c) => c.wordsPerMinute as number);
+
   const { medium, high } = RISK_CONFIG.levels;
   const levels: LevelRange[] = [
     { level: "low", from: 0, to: medium - 1 },
@@ -873,6 +885,7 @@ export function scoreChannel(input: RiskInput): RiskResult {
       avoid,
       inputsUsed,
       inputsNote,
+      metrics: { medianWordsPerMinute: wpmValues.length ? Math.round(median(wpmValues)) : null },
     },
   };
 }

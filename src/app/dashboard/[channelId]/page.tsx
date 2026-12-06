@@ -3,9 +3,11 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { DeleteButton } from "@/components/delete-button";
 import { RiskChip } from "@/components/risk-chip";
+import { ChannelHealthPanel } from "@/components/channel-health";
 import { ChannelWorkspace } from "@/components/channel-workspace";
 import { looksFixedKeys, type ActionItem } from "@/lib/actionItems";
 import { getDb } from "@/lib/db";
+import { buildHealth, isMetricId, type ChannelHealth, type HealthScan } from "@/lib/health";
 import { formatScanDate } from "@/lib/scanFormat";
 import { mongoScanStore } from "@/lib/scans";
 import { channelIdSchema, readSavedResult, scanIdSchema, type SavedScan, type ScanListItem } from "@/lib/scanTypes";
@@ -13,11 +15,11 @@ import { requirePageUser } from "@/lib/session";
 
 export const metadata = { title: "Channel history — Tube Check" };
 
-type Props = { params: Promise<{ channelId: string }>; searchParams: Promise<{ scan?: string | string[] }> };
+type Props = { params: Promise<{ channelId: string }>; searchParams: Promise<{ scan?: string | string[]; focus?: string | string[] }> };
 
 async function History({ params, searchParams }: Props) {
   const { channelId } = await params;
-  const { scan } = await searchParams;
+  const { scan, focus } = await searchParams;
   if (!channelIdSchema.safeParse(channelId).success) notFound();
   const user = await requirePageUser(`/dashboard/${encodeURIComponent(channelId)}`);
 
@@ -25,12 +27,23 @@ async function History({ params, searchParams }: Props) {
   let selected: SavedScan | null = null;
   let items: ActionItem[] = [];
   let looksFixed: string[] = [];
+  let health: ChannelHealth | null = null;
   try {
     const store = mongoScanStore(await getDb());
     list = await store.listScans(user.id, channelId);
     const wanted = Array.isArray(scan) ? scan[0] : scan;
     const id = wanted && scanIdSchema.safeParse(wanted).success && list.some((s) => s.id === wanted) ? wanted : list[0]?.id;
     selected = id ? await store.getScan(user.id, id) : null;
+    if (selected) {
+      // Every saved scan of this channel (a handful, newest first in `list`), oldest first for the trend.
+      const all = (await Promise.all(list.map((s) => (s.id === selected!.id ? selected : store.getScan(user.id, s.id)))))
+        .reverse()
+        .flatMap((s): HealthScan[] => {
+          const result = s ? readSavedResult(s) : null;
+          return s && result ? [{ id: s.id, scannedAt: s.scannedAt, uploads: s.uploads, result }] : [];
+        });
+      health = buildHealth(all, selected.id);
+    }
 
     // Action items (derived now for a channel saved before they existed), and which open ones no longer show up in the
     // LATEST scan, whichever scan is on screen.
@@ -51,9 +64,16 @@ async function History({ params, searchParams }: Props) {
   }
   if (list.length === 0 || !selected) notFound();
 
+  const focusId = Array.isArray(focus) ? focus[0] : focus;
+  const tile = health && isMetricId(focusId) ? health.tiles.find((t) => t.id === focusId) : undefined;
+  const focusProp = tile
+    ? { label: tile.label, videoIds: tile.videoIds, clearHref: `/dashboard/${encodeURIComponent(channelId)}?scan=${selected.id}#videos` }
+    : undefined;
+
   return (
     <>
       <h1 className="min-w-0 break-words text-3xl font-semibold tracking-tight">{selected.channelTitle}</h1>
+      {health ? <ChannelHealthPanel health={health} channelId={channelId} /> : null}
       <section aria-labelledby="scans-h" className="flex flex-col gap-3">
         <h2 id="scans-h" className="text-xl font-semibold">
           Scans
@@ -82,7 +102,7 @@ async function History({ params, searchParams }: Props) {
         </ul>
       </section>
       <p className="text-sm text-muted">Showing the scan from {formatScanDate(selected.scannedAt)}.</p>
-      <ChannelWorkspace key={`${list[0].id}:${selected.id}`} scan={selected} initialItems={items} looksFixed={looksFixed} />
+      <ChannelWorkspace key={`${list[0].id}:${selected.id}`} scan={selected} initialItems={items} looksFixed={looksFixed} focus={focusProp} />
     </>
   );
 }

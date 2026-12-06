@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 import { ActionItems } from "@/components/action-items";
 import { SavedReport } from "@/components/saved-report";
 import type { ActionItem } from "@/lib/actionItems";
@@ -11,10 +11,13 @@ export function ChannelWorkspace({
   scan,
   initialItems,
   looksFixed,
+  focus,
 }: {
   scan: SavedScan;
   initialItems: ActionItem[];
   looksFixed: string[];
+  /** Narrows the report's video list to the videos behind one health metric. */
+  focus?: ComponentProps<typeof SavedReport>["focus"];
 }) {
   const [items, setItems] = useState(initialItems);
   const titles = useMemo(() => Object.fromEntries(scan.uploads.map((u) => [u.videoId, u.title])), [scan.uploads]);
@@ -28,7 +31,7 @@ export function ChannelWorkspace({
         videoTitles={titles}
         onChange={(saved) => setItems((prev) => prev.map((i) => (i.id === saved.id ? saved : i)))}
       />
-      <SavedReport scan={scan} actionItems={items} />
+      <SavedReport scan={scan} actionItems={items} focus={focus} />
     </>
   );
 }

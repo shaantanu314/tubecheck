@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { AiPanel, AiVideoNote, type AiState } from "@/components/ai-analysis";
 import type { ActionItem } from "@/lib/actionItems";
@@ -211,6 +212,7 @@ export function ReportView({
   result,
   actionItems,
   captionTexts,
+  focus,
 }: {
   channelTitle: string;
   uploads: readonly Upload[];
@@ -219,13 +221,19 @@ export function ReportView({
   actionItems?: readonly ActionItem[];
   /** videoId → caption text loaded in this browser. Sent only when the creator clicks the AI button. */
   captionTexts?: Readonly<Record<string, string>>;
+  /** Narrows "All videos" to the videos behind one dashboard metric. */
+  focus?: { label: string; videoIds: readonly string[]; clearHref: string };
 }) {
   const [riskFilter, setRiskFilter] = useState<RiskFilter>("all");
   const [format, setFormat] = useState<FormatFilter>("all");
 
   const rows = useMemo(() => reportRows(uploads, result), [uploads, result]);
   const reviewer = useMemo(() => reviewerRows(rows), [rows]);
-  const visible = useMemo(() => filterRows(rows, riskFilter, format), [rows, riskFilter, format]);
+  const focusIds = useMemo(() => (focus ? new Set(focus.videoIds) : null), [focus]);
+  const visible = useMemo(
+    () => filterRows(rows, riskFilter, format).filter((r) => !focusIds || focusIds.has(r.upload.videoId)),
+    [rows, riskFilter, format, focusIds],
+  );
   const { summary } = result;
 
   const [ai, setAi] = useState<AiState>({ status: "idle" });
@@ -444,8 +452,16 @@ export function ReportView({
         )}
       </div>
 
-      <div className="flex flex-col gap-3">
+      <div id="videos" className="flex scroll-mt-4 flex-col gap-3">
         <h3 className="text-lg font-semibold">All videos, riskiest first</h3>
+        {focus ? (
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-accent-soft px-4 py-2 text-sm text-accent-text">
+            <span>Only the videos behind “{focus.label}”.</span>
+            <Link href={focus.clearHref} className="font-medium underline underline-offset-4">
+              Show all videos
+            </Link>
+          </p>
+        ) : null}
         <div className="flex flex-col gap-2">
           <FilterGroup<RiskFilter>
             label="Filter by risk"

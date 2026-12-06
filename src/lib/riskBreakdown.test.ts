@@ -500,3 +500,15 @@ describe("plan estimates match a real re-score", () => {
     });
   }
 });
+
+describe("summary.metrics", () => {
+  it("stores the median spoken words per minute of the captioned videos", () => {
+    const uploads = variedChannel();
+    const { summary } = scoreChannel({ uploads, captions: captionsFor(uploads, (_, i) => ({ wordsPerMinute: 100 + i * 10 })) });
+    expect(summary.metrics).toEqual({ medianWordsPerMinute: 145 });
+  });
+
+  it("is null without captions", () => {
+    expect(scoreChannel({ uploads: variedChannel() }).summary.metrics).toEqual({ medianWordsPerMinute: null });
+  });
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, type ReactNode } from "react";
+import { Component, type ComponentProps, type ReactNode } from "react";
 import { ReportView } from "@/components/report-view";
 import type { ActionItem } from "@/lib/actionItems";
 import { readSavedResult, type SavedScan } from "@/lib/scanTypes";
@@ -19,12 +19,20 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   }
 }
 
-export function SavedReport({ scan, actionItems }: { scan: SavedScan; actionItems?: readonly ActionItem[] }) {
+export function SavedReport({
+  scan,
+  actionItems,
+  focus,
+}: {
+  scan: SavedScan;
+  actionItems?: readonly ActionItem[];
+  focus?: ComponentProps<typeof ReportView>["focus"];
+}) {
   const result = readSavedResult(scan);
   if (!result) return <p role="alert" className="rounded-xl bg-surface-muted px-4 py-3 text-sm">{NOTICE}</p>;
   return (
     <Boundary>
-      <ReportView channelTitle={scan.channelTitle} uploads={scan.uploads} result={result} actionItems={actionItems} />
+      <ReportView channelTitle={scan.channelTitle} uploads={scan.uploads} result={result} actionItems={actionItems} focus={focus} />
     </Boundary>
   );
 }
