@@ -51,6 +51,9 @@ export async function createIndexes(db: Db): Promise<void> {
       { key: { handles: 1 }, name: "handles_lookup" },
       { key: { fetchedAt: 1 }, name: "fetchedAt_ttl", expireAfterSeconds: DAY_SECONDS },
     ]),
+    // The quota ledger keeps one document per Pacific day, plus one per user and day for per-user budgets; they only
+    // matter for the current day, so MongoDB drops them 3 days after their last update.
+    db.collection("quota_ledger").createIndexes([{ key: { updatedAt: 1 }, name: "updatedAt_ttl", expireAfterSeconds: 3 * DAY_SECONDS }]),
     // Rate-limit counters expire at the time stored in `expiresAt`.
     db.collection("rate_limits").createIndexes([
       { key: { expiresAt: 1 }, name: "expiresAt_ttl", expireAfterSeconds: 0 },

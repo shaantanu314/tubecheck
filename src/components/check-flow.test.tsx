@@ -78,7 +78,7 @@ describe("CheckFlow", () => {
   });
 
   it("scores in the browser on Analyze and shows the report, with only the channel lookup going over the network", async () => {
-    const f = vi.fn(async () => json({ channel, uploads, fetchedAt: "x", cached: false }));
+    const f = vi.fn<(url: string) => Promise<Response>>(async () => json({ channel, uploads, fetchedAt: "x", cached: false }));
     vi.stubGlobal("fetch", f);
     render(<CheckFlow />);
     await lookUp();
@@ -109,7 +109,8 @@ describe("CheckFlow", () => {
     expect(screen.getByText(/Not affiliated with YouTube; not a monetization decision/)).toBeInTheDocument();
 
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in?next=%2Fcheck");
-    expect(f).toHaveBeenCalledTimes(1); // just the lookup
+    // Only the channel lookup and the "is this my connected channel?" check (a GET with no body) go over the network.
+    expect(f.mock.calls.map((c) => String(c[0]).split("?")[0]).sort()).toEqual(["/api/channel", "/api/youtube/connection"]);
     expect(JSON.stringify(f.mock.calls)).not.toContain("secret caption");
 
     // Changing an input makes the old report stale, so it is hidden until Analyze is pressed again.

@@ -11,6 +11,7 @@ import {
   type CaptionMetrics,
   type ParsedCaptions,
 } from "@/lib/captions";
+import { mergeTranscripts, type TranscriptItem, type TranscriptSource } from "@/lib/transcriptSources";
 
 /**
  * Caption drop zone. Files are read with FileReader in the browser and parsed here; nothing in this
@@ -42,6 +43,8 @@ export function CaptionDropzone({
   uploads,
   onMetrics,
   onTexts,
+  fetched,
+  onSources,
 }: {
   /** The channel's uploads, used to match files to videos. */
   uploads: readonly VideoOption[];
@@ -49,6 +52,10 @@ export function CaptionDropzone({
   onMetrics?: (metrics: CaptionMetrics[]) => void;
   /** Called with a short excerpt of each matched video's captions, kept in memory for the optional AI analysis. */
   onTexts?: (texts: Record<string, string>) => void;
+  /** Transcripts fetched from YouTube for connected channels. A file matched to the same video takes priority. */
+  fetched?: readonly TranscriptItem[];
+  /** Called with where each video's transcript comes from ("uploaded" or "auto") whenever that changes. */
+  onSources?: (sources: Record<string, TranscriptSource>) => void;
 }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [notice, setNotice] = useState("");
@@ -89,26 +96,26 @@ export function CaptionDropzone({
     setEntries((prev) => [...prev, ...added]);
   }
 
-  const metrics = useMemo(
+  const merged = useMemo(
     () =>
-      deriveCaptionMetrics(
+      mergeTranscripts(
         entries.flatMap((e) => (e.captions && e.videoId ? [{ videoId: e.videoId, captions: e.captions }] : [])),
-        uploads,
+        fetched ?? [],
       ),
-    [entries, uploads],
+    [entries, fetched],
   );
+
+  useEffect(() => {
+    onSources?.(merged.sources);
+  }, [merged.sources, onSources]);
+
+  const metrics = useMemo(() => deriveCaptionMetrics(merged.items, uploads), [merged.items, uploads]);
 
   useEffect(() => {
     onMetrics?.(metrics);
   }, [metrics, onMetrics]);
 
-  const texts = useMemo(
-    () =>
-      deriveCaptionTexts(
-        entries.flatMap((e) => (e.captions && e.videoId ? [{ videoId: e.videoId, captions: e.captions }] : [])),
-      ),
-    [entries],
-  );
+  const texts = useMemo(() => deriveCaptionTexts(merged.items), [merged.items]);
 
   useEffect(() => {
     onTexts?.(texts);

@@ -28,6 +28,8 @@ describe.skipIf(!process.env.MONGODB_URI_TEST)("db indexes", () => {
     expect(sessions.find((i) => i.name === "expiresAt_ttl")?.expireAfterSeconds).toBe(0);
     const accounts = await db.collection("account").indexes();
     expect(accounts.find((i) => i.name === "provider_account_unique")?.unique).toBe(true);
+    const ledger = await db.collection("quota_ledger").indexes();
+    expect(ledger.find((i) => i.name === "updatedAt_ttl")?.expireAfterSeconds).toBe(3 * 86400);
     const connections = await db.collection("youtube_connections").indexes();
     expect(connections.find((i) => i.name === "userId_unique")?.unique).toBe(true);
   });

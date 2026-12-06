@@ -2,10 +2,12 @@
 
 import { useCallback, useId, useRef, useState, type FormEvent } from "react";
 import { CaptionDropzone } from "@/components/caption-dropzone";
+import { OwnedTranscripts } from "@/components/owned-transcripts";
 import { ReportView } from "@/components/report-view";
 import { SaveScan } from "@/components/save-scan";
 import { StudioImport } from "@/components/studio-import";
 import { scoreChannel, type CaptionMetrics, type RiskResult, type StudioMetrics } from "@/lib/risk";
+import type { TranscriptItem, TranscriptSource } from "@/lib/transcriptSources";
 import type { Channel, Upload } from "@/lib/youtube";
 
 /**
@@ -46,6 +48,8 @@ export function CheckFlow() {
   const [captions, setCaptions] = useState<CaptionMetrics[]>([]);
   const [studio, setStudio] = useState<StudioMetrics[]>([]);
   const [captionTexts, setCaptionTexts] = useState<Record<string, string>>({});
+  const [fetchedTranscripts, setFetchedTranscripts] = useState<TranscriptItem[]>([]);
+  const [sources, setSources] = useState<Record<string, TranscriptSource>>({});
   const [reportKey, setReportKey] = useState(0);
   const [report, setReport] = useState<{ result: RiskResult; uploads: Upload[]; title: string } | null>(null);
   const requestId = useRef(0);
@@ -58,6 +62,10 @@ export function CheckFlow() {
     setReport(null);
   }, []);
   const onCaptionTexts = useCallback((t: Record<string, string>) => setCaptionTexts(t), []);
+  const onFetchedTranscripts = useCallback((items: TranscriptItem[]) => {
+    setFetchedTranscripts(items);
+    setReport(null);
+  }, []);
   const onStudio = useCallback((m: StudioMetrics[]) => {
     setStudio(m);
     setReport(null);
@@ -95,6 +103,8 @@ export function CheckFlow() {
       setLookup(body);
       setCaptions([]);
       setCaptionTexts({});
+      setFetchedTranscripts([]);
+      setSources({});
       setStudio([]);
       setReport(null);
       setStatus("loaded");
@@ -164,7 +174,19 @@ export function CheckFlow() {
             Found <span className="font-semibold">{lookup.channel.title}</span> with {lookup.uploads.length} public video
             {lookup.uploads.length === 1 ? "" : "s"}. Add the optional files below for a more accurate result, then analyze.
           </p>
-          <CaptionDropzone uploads={lookup.uploads} onMetrics={onCaptions} onTexts={onCaptionTexts} />
+          <OwnedTranscripts
+            channelId={lookup.channel.channelId}
+            uploads={lookup.uploads}
+            sources={sources}
+            onFetched={onFetchedTranscripts}
+          />
+          <CaptionDropzone
+            uploads={lookup.uploads}
+            onMetrics={onCaptions}
+            onTexts={onCaptionTexts}
+            fetched={fetchedTranscripts}
+            onSources={setSources}
+          />
           <StudioImport uploads={lookup.uploads} onMetrics={onStudio} />
           <div>
             <button

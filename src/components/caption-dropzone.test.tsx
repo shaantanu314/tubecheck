@@ -105,4 +105,22 @@ describe("CaptionDropzone", () => {
     expect(select).toBeDisabled();
     expect(within(select).getByText("Look up a channel first")).toBeInTheDocument();
   });
+  it("merges transcripts fetched from YouTube: they count as metrics and texts, and an uploaded file for the same video wins", async () => {
+    const fetched = [
+      { videoId: "dQw4w9WgXcQ", captions: { text: "fetched words for the tap video", words: 6, spokenSeconds: 5 } },
+      { videoId: "abcdefghijk", captions: { text: "fetched words for the sourdough video", words: 6, spokenSeconds: 5 } },
+    ];
+    const onMetrics = vi.fn();
+    const onTexts = vi.fn();
+    const onSources = vi.fn();
+    render(<CaptionDropzone uploads={uploads} onMetrics={onMetrics} onTexts={onTexts} onSources={onSources} fetched={fetched} />);
+    await waitFor(() => expect(onSources).toHaveBeenLastCalledWith({ dQw4w9WgXcQ: "auto", abcdefghijk: "auto" }));
+    expect(onMetrics.mock.lastCall![0]).toHaveLength(2);
+    expect(onTexts.mock.lastCall![0].abcdefghijk).toBe("fetched words for the sourdough video");
+
+    await chooseFiles([new File([SRT], "how_i_fixed_my_leaking_tap.srt")]);
+    await waitFor(() => expect(onSources).toHaveBeenLastCalledWith({ dQw4w9WgXcQ: "uploaded", abcdefghijk: "auto" }));
+    expect(onTexts.mock.lastCall![0].dQw4w9WgXcQ).toBe("secret caption words here");
+    expect(onTexts.mock.lastCall![0].abcdefghijk).toBe("fetched words for the sourdough video");
+  });
 });

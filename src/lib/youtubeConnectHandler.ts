@@ -22,7 +22,7 @@ export type ConnectHandlerDeps = {
 const view = (c: Connection | null) => ({ connected: !!c, channels: c?.channels ?? [], connectedAt: c?.connectedAt ?? null });
 
 /** A browser request from another site must not be able to connect or disconnect someone's account. */
-function sameOrigin(request: Request): boolean {
+export function sameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
   if (!origin) return true; // not a browser cross-site request
   try {
@@ -30,6 +30,16 @@ function sameOrigin(request: Request): boolean {
   } catch {
     return false;
   }
+}
+
+/** The JSON response for a YouTube account or quota error, or null for any other error. */
+export function ytErrorResponse(err: unknown): Response | null {
+  if (!(err instanceof YtConnectError || err instanceof QuotaExhaustedError)) return null;
+  const retryAt = err.retryAt;
+  return NextResponse.json(
+    { error: err.message, code: err instanceof YtConnectError ? err.code : "quota_exhausted", ...(retryAt ? { retryAt: retryAt.toISOString() } : {}) },
+    { status: err.status },
+  );
 }
 
 export async function handleConnectionRequest(request: Request, deps: ConnectHandlerDeps): Promise<Response> {
@@ -47,13 +57,8 @@ export async function handleConnectionRequest(request: Request, deps: ConnectHan
     return NextResponse.json({ error: "Method not allowed." }, { status: 405 });
   } catch (err) {
     if (err instanceof UnauthorizedError) return NextResponse.json({ error: err.message }, { status: 401 });
-    if (err instanceof YtConnectError || err instanceof QuotaExhaustedError) {
-      const retryAt = err.retryAt;
-      return NextResponse.json(
-        { error: err.message, ...(err instanceof YtConnectError ? { code: err.code } : { code: "quota_exhausted" }), ...(retryAt ? { retryAt: retryAt.toISOString() } : {}) },
-        { status: err.status },
-      );
-    }
+    const mapped = ytErrorResponse(err);
+    if (mapped) return mapped;
     return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 }
