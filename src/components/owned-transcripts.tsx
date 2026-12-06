@@ -168,7 +168,7 @@ export function OwnedTranscripts({
       <p className="text-sm text-muted">
         This channel is connected to your account, so Tube Check can download its caption tracks for you instead of you
         uploading files. Each video costs about {UNITS_PER_VIDEO} units of the app&rsquo;s daily YouTube budget; transcripts
-        already fetched are re-used for free. Files you drop above always take priority.
+        already fetched are re-used for free. Files you drop below always take priority.
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <label className="text-sm">
