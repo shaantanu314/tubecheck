@@ -46,6 +46,16 @@ describe("CheckFlow", () => {
     expect(screen.getByRole("button", { name: "Analyze" })).toBeInTheDocument();
   });
 
+  it("suggests the deep-audit videos right after the lookup, and a swap changes the selection", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ channel, uploads, fetchedAt: "2026-12-02T00:00:00Z", cached: false })));
+    render(<CheckFlow />);
+    await lookUp();
+    expect(await screen.findByRole("heading", { name: "Your free deep audit" })).toBeInTheDocument();
+    expect(screen.getByText(`${uploads.length} of 5 selected`)).toBeInTheDocument(); // fewer than 5 videos: all of them
+    fireEvent.click(screen.getByRole("checkbox", { name: uploads[0].title }));
+    expect(screen.getByText(`${uploads.length - 1} of 5 selected`)).toBeInTheDocument();
+  });
+
   it.each([
     [404, { error: "We couldn't find that channel. Check the URL or handle and try again." }],
     [429, { error: "Daily limit reached, try again tomorrow", retryAfterSec: 3600 }],

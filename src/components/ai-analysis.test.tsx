@@ -101,3 +101,45 @@ describe("AI analysis in the report", () => {
     expect(exported).toContain("Uses the same skeleton as four other titles.");
   });
 });
+
+describe("AI analysis with the free deep audit", () => {
+  const selected = [uploads[0].videoId];
+
+  it("sends only the selected videos and the channel id, and says so", async () => {
+    const f = vi.fn(async (_url: string, _init?: RequestInit) => jsonRes({ analysis: answer }));
+    vi.stubGlobal("fetch", f);
+    render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} deepAudit={{ channelId: "UCabcdefghijklmnopqrstuv", selected }} />);
+    expect(screen.getByText(/the 1 deep-audit video, the title/)).toBeInTheDocument();
+    expect(screen.getByText(/5 videos per channel every 30 days/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Get detailed AI analysis" }));
+    await waitFor(() => expect(f).toHaveBeenCalled());
+    const sent = JSON.parse(String(f.mock.calls[0][1]!.body));
+    expect(sent.channelId).toBe("UCabcdefghijklmnopqrstuv");
+    expect(sent.videos.map((v: { videoId: string }) => v.videoId)).toEqual(selected);
+  });
+
+  it("shows a locked row on every video outside the selection, and none on the selected one", () => {
+    vi.stubGlobal("fetch", vi.fn());
+    render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} deepAudit={{ channelId: "UCabcdefghijklmnopqrstuv", selected }} />);
+    expect(screen.getAllByText(/Deep audit — Pro \(coming soon\)/)).toHaveLength(uploads.length - 1);
+    const cards = within(screen.getByRole("list", { name: "Ranked videos" })).getAllByRole("listitem").filter((li) => li.matches("ul > li") && li.textContent?.includes(uploads[0].title));
+    expect(cards[0].textContent).not.toContain("Pro (coming soon)");
+  });
+
+  it("shows the server's sign-in or locked message instead of a result", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonRes({ error: "Sign in to run the deep audit.", code: "sign_in" }, 401)));
+    render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} deepAudit={{ channelId: "UCabcdefghijklmnopqrstuv", selected }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Get detailed AI analysis" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sign in to run the deep audit.");
+  });
+
+  it("shows no locks and sends no channel id when the report has no deep audit", async () => {
+    const f = vi.fn(async (_url: string, _init?: RequestInit) => jsonRes({ analysis: answer }));
+    vi.stubGlobal("fetch", f);
+    render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} />);
+    expect(screen.queryByText(/Pro \(coming soon\)/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Get detailed AI analysis" }));
+    await waitFor(() => expect(f).toHaveBeenCalled());
+    expect(JSON.parse(String(f.mock.calls[0][1]!.body))).not.toHaveProperty("channelId");
+  });
+});

@@ -1,6 +1,7 @@
 import type { Db } from "mongodb";
 import { MAX_CAPTION_BYTES, parseCaptions } from "./captions";
 import { CAPTION_LIMITS, TranscriptLimitError, UserBudgetError, type UserBudget } from "./captionLimits";
+import { DEEP_AUDIT, LOCKED_LABEL } from "./deepAudit";
 import { nextQuotaReset, QuotaExhaustedError, type QuotaLedger } from "./quota";
 import { YtConnectError, type YoutubeAccount } from "./youtubeAccount";
 
@@ -58,7 +59,7 @@ export type TranscriptStore = {
   hasRoom(userId: string, videoId: string): Promise<boolean>;
 };
 
-export type VideoFailure = "invalid" | "not_found" | "not_on_channel" | "no_captions" | "forbidden" | "empty" | "too_large" | "error" | "not_cached" | "skipped" | "cache_full";
+export type VideoFailure = "invalid" | "not_found" | "not_on_channel" | "no_captions" | "forbidden" | "empty" | "too_large" | "error" | "not_cached" | "skipped" | "cache_full" | "locked";
 
 export type VideoOutcome =
   | { videoId: string; status: "fetched" | "cached"; kind: TrackKind; lang: string; transcript: Transcript }
@@ -84,6 +85,7 @@ const FAILURE_TEXT: Record<VideoFailure, string> = {
   not_cached: "Not fetched yet.",
   skipped: "Skipped: today's YouTube budget ran out.",
   cache_full: new TranscriptLimitError().message,
+  locked: `${LOCKED_LABEL}. The free deep audit covers ${DEEP_AUDIT.size} videos per channel every ${DEEP_AUDIT.windowDays} days, and those places are in use.`,
 };
 
 const fail = (videoId: string, status: VideoFailure): VideoOutcome => ({ videoId, status, message: FAILURE_TEXT[status] });

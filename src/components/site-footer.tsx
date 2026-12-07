@@ -18,6 +18,7 @@ export function SiteFooter({ year }: { year: number }) {
           <Link href="/check" className="text-muted hover:text-foreground">Check my channel</Link>
           <Link href="/#how-it-works" className="text-muted hover:text-foreground">How it works</Link>
           <Link href="/#faq" className="text-muted hover:text-foreground">FAQ</Link>
+          <Link href="/pricing" className="text-muted hover:text-foreground">Pricing</Link>
         </nav>
 
         <div className="flex flex-col gap-3 text-sm">

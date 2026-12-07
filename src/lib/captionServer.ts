@@ -1,6 +1,7 @@
 import { createCaptionFetcher, mongoTranscriptStore, type CaptionFetcher } from "./captionFetch";
 import { CAPTION_LIMITS, createUserBudget } from "./captionLimits";
 import { getDb } from "./db";
+import { mongoDeepAuditSlots } from "./deepAuditSlots";
 import { budgetFromEnv, createQuotaLedger, mongoQuotaStore } from "./quota";
 import { createUserLimiter, mongoCounterStore } from "./rateLimit";
 import { createYoutubeAccount, mongoCaptionCache, mongoConnectionStore, mongoTokenStore } from "./youtubeAccount";
@@ -31,4 +32,9 @@ export async function limitCaptionRequests(userId: string): Promise<void> {
     limit: CAPTION_LIMITS.requestsPerHour,
     noun: "transcript requests",
   }).check(userId);
+}
+
+/** The deep-audit slots (5 videos per channel per 30 days) in this product's database. */
+export async function getDeepAuditSlots() {
+  return mongoDeepAuditSlots(await getDb());
 }

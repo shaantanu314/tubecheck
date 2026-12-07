@@ -58,6 +58,8 @@ const requestVideoSchema = z.object({
 });
 
 export const analyzeRequestSchema = z.object({
+  /** The channel the videos belong to. The server uses it to count the free deep audit (5 videos per channel per 30 days). */
+  channelId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
   channelTitle: z.string().trim().min(1).max(AI_LIMITS.titleChars),
   videos: z.array(requestVideoSchema).min(1).max(AI_LIMITS.maxVideos),
 });
@@ -147,6 +149,7 @@ const cut = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max
  * description, length, date, the reasons and their evidence, and caption text only for videos that have it.
  */
 export function buildAnalyzeRequest(args: {
+  channelId?: string;
   channelTitle: string;
   rows: readonly ReportRow[];
   /** videoId → caption text the creator loaded in this browser session. */
@@ -173,5 +176,5 @@ export function buildAnalyzeRequest(args: {
       ...(caption ? { captionExcerpt: cut(caption, AI_LIMITS.captionChars) } : {}),
     };
   });
-  return { channelTitle: cut(args.channelTitle.trim() || "Channel", AI_LIMITS.titleChars), videos };
+  return { ...(args.channelId ? { channelId: args.channelId } : {}), channelTitle: cut(args.channelTitle.trim() || "Channel", AI_LIMITS.titleChars), videos };
 }

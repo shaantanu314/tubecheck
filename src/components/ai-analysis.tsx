@@ -23,6 +23,7 @@ export function AiPanel({
   state,
   videoCount,
   captionCount,
+  deepAudit = false,
   onRun,
 }: {
   state: AiState;
@@ -30,6 +31,8 @@ export function AiPanel({
   videoCount: number;
   /** How many of them have caption text the creator loaded. */
   captionCount: number;
+  /** True when the free deep audit picks the videos (up to 5 per channel, for signed-in users). */
+  deepAudit?: boolean;
   onRun: () => void;
 }) {
   const busy = state.status === "loading";
@@ -50,13 +53,19 @@ export function AiPanel({
           </p>
           <p className="text-sm text-muted">
             <span className="font-medium text-foreground">What is sent</span> to our server and an AI provider when you
-            click: your channel name and, for your {videoCount} riskiest video{videoCount === 1 ? "" : "s"}, the title,
+            click: your channel name and, for {deepAudit ? "the" : "your"} {videoCount} {deepAudit ? "deep-audit" : "riskiest"} video{videoCount === 1 ? "" : "s"}, the title,
             the first 600 characters of the description, length, date and the reasons found.{" "}
             {captionCount > 0
               ? `It also sends up to 1,500 characters of the caption text you added for ${captionCount} of them.`
               : "No caption text is sent, because you haven't added any."}{" "}
             We don&apos;t store it. It is processed by our AI provider, OpenRouter, and the model provider behind it.
           </p>
+          {deepAudit && (
+            <p className="text-sm text-muted">
+              This is part of your free deep audit (5 videos per channel every 30 days) and needs you to be signed in. Videos outside it keep the
+              free findings above.
+            </p>
+          )}
           <div>
             <button
               type="button"

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ParsedCaptions } from "@/lib/captions";
-import { chunk, pickVideosToFetch, type TranscriptItem, type TranscriptSource } from "@/lib/transcriptSources";
+import { chunk, type TranscriptItem, type TranscriptSource } from "@/lib/transcriptSources";
 import type { Upload } from "@/lib/youtube";
 
 /**
@@ -12,7 +12,6 @@ import type { Upload } from "@/lib/youtube";
  */
 
 const BATCH = 5; // videos per request: two YouTube calls each, well inside the serverless time limit
-const COUNTS = [5, 10, 20] as const;
 const UNITS_PER_VIDEO = 251; // videos.list share + captions.list (50) + captions.download (200), rounded up
 
 type ApiVideo =
@@ -46,17 +45,19 @@ async function post(channelId: string, videoIds: string[], cachedOnly: boolean):
 export function OwnedTranscripts({
   channelId,
   uploads,
+  selection,
   sources,
   onFetched,
 }: {
   channelId: string;
   uploads: readonly Upload[];
+  /** The videos of the free deep audit: transcripts are fetched for these only (the server enforces the same limit). */
+  selection: readonly string[];
   /** Where each video's transcript comes from right now (uploaded files win over fetched ones). */
   sources: Record<string, TranscriptSource>;
   onFetched: (items: TranscriptItem[]) => void;
 }) {
   const [owned, setOwned] = useState(false);
-  const [count, setCount] = useState<(typeof COUNTS)[number]>(5);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [fetched, setFetched] = useState<Record<string, ParsedCaptions & { kind: "manual" | "auto"; lang: string }>>({});
@@ -109,21 +110,25 @@ export function OwnedTranscripts({
   }
 
   // Transcripts fetched before are cached on the server: show them again for free (no YouTube calls).
+  // One request per change of selection, after a short pause: every request counts toward the per-user hourly limit.
+  const selectionKey = selection.join(",");
   useEffect(() => {
-    if (!owned) return;
-    void (async () => {
-      // One request (10 videos at most): every request counts toward the per-user hourly limit.
-      const r = await post(channelId, pickVideosToFetch(uploads, {}, 10), true);
-      if (alive.current && r.ok) apply(r.body.videos.filter(isOk), false);
-    })();
+    if (!owned || selection.length === 0) return;
+    const timer = setTimeout(() => {
+      void (async () => {
+        const r = await post(channelId, [...selection], true);
+        if (alive.current && r.ok) apply(r.body.videos.filter(isOk), false);
+      })();
+    }, 400);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [owned, channelId]);
+  }, [owned, channelId, selectionKey]);
 
   useEffect(() => {
     onFetched(Object.entries(fetched).map(([videoId, c]) => ({ videoId, captions: { text: c.text, words: c.words, spokenSeconds: c.spokenSeconds } })));
   }, [fetched, onFetched]);
 
-  const queue = useMemo(() => pickVideosToFetch(uploads, sources, count), [uploads, sources, count]);
+  const queue = useMemo(() => selection.filter((id) => !sources[id]), [selection, sources]);
   const titles = useMemo(() => new Map(uploads.map((u) => [u.videoId, u.title])), [uploads]);
 
   async function run() {
@@ -167,25 +172,11 @@ export function OwnedTranscripts({
       </h2>
       <p className="text-sm text-muted">
         This channel is connected to your account, so Tube Check can download its caption tracks for you instead of you
-        uploading files. Each video costs about {UNITS_PER_VIDEO} units of the app&rsquo;s daily YouTube budget; transcripts
-        already fetched are re-used for free. Files you drop below always take priority.
+        uploading files. This is part of your free deep audit, so it covers the {selection.length} video
+        {selection.length === 1 ? "" : "s"} selected above. Each one costs about {UNITS_PER_VIDEO} units of the app&rsquo;s daily YouTube
+        budget; transcripts already fetched are re-used for free. Files you drop below always take priority.
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <label className="text-sm">
-          Most viewed videos without a transcript:{" "}
-          <select
-            value={count}
-            disabled={busy}
-            onChange={(e) => setCount(Number(e.target.value) as (typeof COUNTS)[number])}
-            className="rounded-lg border border-border bg-surface px-2 py-1"
-          >
-            {COUNTS.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-        </label>
         <button
           type="button"
           onClick={() => void run()}

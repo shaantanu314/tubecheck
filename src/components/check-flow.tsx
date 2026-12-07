@@ -2,11 +2,13 @@
 
 import { useCallback, useId, useRef, useState, type FormEvent } from "react";
 import { CaptionDropzone } from "@/components/caption-dropzone";
+import { DeepAuditPanel } from "@/components/deep-audit-panel";
 import { OwnedTranscripts } from "@/components/owned-transcripts";
 import { OwnedWatchTime } from "@/components/owned-watch-time";
 import { ReportView } from "@/components/report-view";
 import { SaveScan } from "@/components/save-scan";
 import { StudioImport } from "@/components/studio-import";
+import { candidatesFrom, defaultSelection, type Candidate } from "@/lib/deepAudit";
 import { scoreChannel, type CaptionMetrics, type RiskResult, type StudioMetrics } from "@/lib/risk";
 import type { TranscriptItem, TranscriptSource } from "@/lib/transcriptSources";
 import type { Channel, Upload } from "@/lib/youtube";
@@ -52,6 +54,8 @@ export function CheckFlow() {
   const [captionTexts, setCaptionTexts] = useState<Record<string, string>>({});
   const [fetchedTranscripts, setFetchedTranscripts] = useState<TranscriptItem[]>([]);
   const [sources, setSources] = useState<Record<string, TranscriptSource>>({});
+  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [deepAudit, setDeepAudit] = useState<string[]>([]);
   const [reportKey, setReportKey] = useState(0);
   const [report, setReport] = useState<{ result: RiskResult; uploads: Upload[]; title: string } | null>(null);
   const requestId = useRef(0);
@@ -107,6 +111,10 @@ export function CheckFlow() {
         setStatus("error");
         return;
       }
+      // The suggested deep audit comes from a first score of the public data; the creator can swap videos afterwards.
+      const first = candidatesFrom(body.uploads, scoreChannel({ uploads: body.uploads, captions: [], studio: [] }));
+      setCandidates(first);
+      setDeepAudit(defaultSelection(first));
       setLookup(body);
       setCaptions([]);
       setCaptionTexts({});
@@ -189,9 +197,16 @@ export function CheckFlow() {
             Found <span className="font-semibold">{lookup.channel.title}</span> with {lookup.uploads.length} public video
             {lookup.uploads.length === 1 ? "" : "s"}. Add the optional files below for a more accurate result, then analyze.
           </p>
+          <DeepAuditPanel
+            channelId={lookup.channel.channelId}
+            candidates={candidates}
+            selection={deepAudit}
+            onChange={setDeepAudit}
+          />
           <OwnedTranscripts
             channelId={lookup.channel.channelId}
             uploads={lookup.uploads}
+            selection={deepAudit}
             sources={sources}
             onFetched={onFetchedTranscripts}
           />
@@ -220,9 +235,10 @@ export function CheckFlow() {
               uploads={report.uploads}
               result={report.result}
               captionTexts={captionTexts}
+              deepAudit={{ channelId: lookup.channel.channelId, selected: deepAudit }}
             />
           )}
-          {report && <SaveScan channelId={lookup.channel.channelId} report={report} />}
+          {report && <SaveScan channelId={lookup.channel.channelId} report={report} deepAudit={deepAudit} />}
         </div>
       )}
     </div>

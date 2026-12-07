@@ -5,6 +5,7 @@ import { useMemo, useRef, useState } from "react";
 import { AiPanel, AiVideoNote, type AiState } from "@/components/ai-analysis";
 import type { ActionItem } from "@/lib/actionItems";
 import { analysisSchema, buildAnalyzeRequest, type Analysis } from "@/lib/aiTypes";
+import { DEEP_AUDIT, LOCKED_LABEL } from "@/lib/deepAudit";
 import { evidenceLines } from "@/lib/evidence";
 import {
   buildReportMarkdown,
@@ -149,7 +150,7 @@ function FilterGroup<T extends string>({
   );
 }
 
-function VideoCard({ row, ai }: { row: ReportRow; ai?: Analysis["videos"][number] }) {
+function VideoCard({ row, ai, locked = false }: { row: ReportRow; ai?: Analysis["videos"][number]; locked?: boolean }) {
   const { upload, risk } = row;
   return (
     <li className="rounded-2xl border border-border bg-surface p-3">
@@ -167,6 +168,12 @@ function VideoCard({ row, ai }: { row: ReportRow; ai?: Analysis["videos"][number
         </div>
       </div>
       {ai ? <AiVideoNote item={ai} /> : null}
+      {locked ? (
+        <p className="mt-2 rounded-xl bg-surface-muted px-3 py-2 text-sm text-muted">
+          <span aria-hidden="true">🔒 </span>
+          {LOCKED_LABEL}
+        </p>
+      ) : null}
       <details className="mt-2 text-sm">
         <summary className="cursor-pointer rounded-lg py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
           {risk.reasons.length === 0
@@ -212,6 +219,7 @@ export function ReportView({
   result,
   actionItems,
   captionTexts,
+  deepAudit,
   focus,
 }: {
   channelTitle: string;
@@ -221,6 +229,11 @@ export function ReportView({
   actionItems?: readonly ActionItem[];
   /** videoId → caption text loaded in this browser. Sent only when the creator clicks the AI button. */
   captionTexts?: Readonly<Record<string, string>>;
+  /**
+   * The free deep audit of this channel: the AI analysis covers only these videos (the server enforces 5 per channel
+   * every 30 days), and every other video shows a locked row. Without it the report shows no lock rows.
+   */
+  deepAudit?: { channelId: string; selected: readonly string[] };
   /** Narrows "All videos" to the videos behind one dashboard metric. */
   focus?: { label: string; videoIds: readonly string[]; clearHref: string };
 }) {
@@ -242,8 +255,11 @@ export function ReportView({
     () => (ai.status === "done" ? new Map(ai.analysis.videos.map((v) => [v.videoId, v])) : null),
     [ai],
   );
-  const sendCount = Math.min(rows.length, 30);
-  const captionCount = rows.slice(0, sendCount).filter((r) => captionTexts?.[r.upload.videoId]).length;
+  const selected = useMemo(() => new Set(deepAudit?.selected ?? []), [deepAudit]);
+  // With a deep audit only its videos are sent (in the order of the selection's risk); otherwise the 30 riskiest.
+  const aiRows = useMemo(() => (deepAudit ? rows.filter((r) => selected.has(r.upload.videoId)).slice(0, DEEP_AUDIT.size) : rows.slice(0, 30)), [rows, deepAudit, selected]);
+  const sendCount = aiRows.length;
+  const captionCount = aiRows.filter((r) => captionTexts?.[r.upload.videoId]).length;
 
   async function runAi() {
     if (ai.status === "loading") return;
@@ -253,7 +269,7 @@ export function ReportView({
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildAnalyzeRequest({ channelTitle, rows, captionTexts })),
+        body: JSON.stringify(buildAnalyzeRequest({ channelId: deepAudit?.channelId, channelTitle, rows: aiRows, captionTexts })),
       });
       const body: unknown = await res.json().catch(() => null);
       if (mine !== aiRequest.current) return;
@@ -376,7 +392,7 @@ export function ReportView({
         </div>
       </div>
 
-      <AiPanel state={ai} videoCount={sendCount} captionCount={captionCount} onRun={() => void runAi()} />
+      <AiPanel state={ai} videoCount={sendCount} captionCount={captionCount} deepAudit={!!deepAudit} onRun={() => void runAi()} />
 
       <section aria-labelledby="plan-h" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4">
         <h3 id="plan-h" className="text-lg font-semibold">
@@ -492,7 +508,7 @@ export function ReportView({
         ) : (
           <ul className="flex flex-col gap-3" aria-label="Ranked videos">
             {visible.map((r) => (
-              <VideoCard key={r.upload.videoId} row={r} ai={aiVideos?.get(r.upload.videoId)} />
+              <VideoCard key={r.upload.videoId} row={r} ai={aiVideos?.get(r.upload.videoId)} locked={!!deepAudit && !selected.has(r.upload.videoId)} />
             ))}
           </ul>
         )}

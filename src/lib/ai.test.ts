@@ -11,7 +11,10 @@ import {
   runAnalysis,
   SYSTEM_PROMPT,
 } from "./aiAnalysis";
+import { memoryStore } from "@/test/slots";
 import { handleAnalyzeRequest } from "./aiHandler";
+import { createDeepAuditSlots } from "./deepAuditSlots";
+import { UnauthorizedError } from "./session";
 import { AI_LIMITS, analyzeRequestSchema, buildAnalyzeRequest, type AnalyzeRequest } from "./aiTypes";
 import { createLookupLimiter, RateLimitError, type CounterStore, type LookupLimiter } from "./rateLimit";
 import { reportRows } from "./report";
@@ -279,5 +282,114 @@ describe("POST /api/analyze handler", () => {
     await expect(limiter.check("1.1.1.1")).rejects.toThrow(/5 AI analyses per hour/);
     await expect(make(1).check("2.2.2.2")).rejects.toThrow(/Daily limit/);
     expect([...counts.keys()].every((k) => k.startsWith("ai:"))).toBe(true);
+  });
+});
+
+describe("POST /api/analyze: the free deep audit", () => {
+  const okLimiter: LookupLimiter = { check: async () => {} };
+  const post = (body: unknown) =>
+    new Request("http://localhost/api/analyze", { method: "POST", headers: { "x-forwarded-for": "203.0.113.9" }, body: JSON.stringify(body) });
+  const UC = "UCabcdefghijklmnopqrstuv";
+
+  function setup(opts: { signedIn?: boolean; answer?: () => Response; userId?: string; store?: ReturnType<typeof memoryStore> } = {}) {
+    const store = opts.store ?? memoryStore();
+    const slots = createDeepAuditSlots({ store });
+    const f = vi.fn(async () => (opts.answer ? opts.answer() : chat(goodAnswer)));
+    const handlerDeps = {
+      open: async () => ({ limiter: okLimiter }),
+      call: { env, fetch: f as unknown as typeof fetch, logUsage: () => {} },
+      requireUser: async () => {
+        if (opts.signedIn === false) throw new UnauthorizedError();
+        return { id: opts.userId ?? "u1" };
+      },
+      deepAudit: async () => slots,
+    };
+    return { f, store, handlerDeps };
+  }
+  const bodyFor = (n: number, from = 0) => {
+    const base = reportRows(uploads, result)[0];
+    const rows = Array.from({ length: n }, (_, i) => ({ ...base, upload: { ...base.upload, videoId: `vid${String(from + i).padStart(8, "0")}` } }));
+    return buildAnalyzeRequest({ channelId: UC, channelTitle: "Fixture Channel", rows });
+  };
+
+  it("401s with a sign-in message when signed out, before the limiter or the provider", async () => {
+    const { f, handlerDeps } = setup({ signedIn: false });
+    const open = vi.fn(handlerDeps.open);
+    const res = await handleAnalyzeRequest(post(bodyFor(3)), { ...handlerDeps, open });
+    expect(res.status).toBe(401);
+    expect((await res.json()).code).toBe("sign_in");
+    expect(open).not.toHaveBeenCalled();
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("needs a channel id once the deep audit is on", async () => {
+    const { f, handlerDeps } = setup();
+    const noChannel: Partial<AnalyzeRequest> = bodyFor(3);
+    delete noChannel.channelId;
+    expect((await handleAnalyzeRequest(post(noChannel), handlerDeps)).status).toBe(400);
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("analyzes the first 5 videos of a channel and sends only those to the provider; the rest stay locked", async () => {
+    const { f, store, handlerDeps } = setup();
+    const res = await handleAnalyzeRequest(post(bodyFor(8)), handlerDeps);
+    expect(res.status).toBe(200);
+    const sent = JSON.parse((((f.mock.calls as unknown as [string, RequestInit][])[0][1].body) as string));
+    expect(JSON.stringify(sent)).toContain("vid00000004");
+    expect(JSON.stringify(sent)).not.toContain("vid00000005");
+    expect(store.rows.size).toBe(5);
+  });
+
+  it("refuses with 403 'locked' once the channel's 5 places are used, without calling the provider", async () => {
+    const { f, handlerDeps } = setup();
+    await handleAnalyzeRequest(post(bodyFor(5)), handlerDeps);
+    f.mockClear();
+    const res = await handleAnalyzeRequest(post(bodyFor(2, 10)), handlerDeps);
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.code).toBe("locked");
+    expect(body.error).toMatch(/Deep audit — Pro \(coming soon\)/);
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("doesn't give fresh places to made-up channel ids: an account is capped at 10 channels", async () => {
+    const { f, store, handlerDeps } = setup();
+    const channelBody = (n: number) => ({ ...bodyFor(5), channelId: `UC${String(n).padStart(22, "0")}` });
+    for (let n = 0; n < 10; n++) expect((await handleAnalyzeRequest(post(channelBody(n)), handlerDeps)).status).toBe(200);
+    f.mockClear();
+    const res = await handleAnalyzeRequest(post(channelBody(10)), handlerDeps);
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.code).toBe("locked");
+    expect(body.error).toMatch(/up to 10 channels per account/);
+    expect(f).not.toHaveBeenCalled();
+    expect(store.rows.size).toBe(50);
+    // A channel the account already uses still works.
+    expect((await handleAnalyzeRequest(post(channelBody(3)), handlerDeps)).status).toBe(200);
+  });
+
+  it("lets the same 5 videos be analyzed again, and counts per user", async () => {
+    const store = memoryStore();
+    const a = setup({ store });
+    await handleAnalyzeRequest(post(bodyFor(5)), a.handlerDeps);
+    expect((await handleAnalyzeRequest(post(bodyFor(5)), a.handlerDeps)).status).toBe(200);
+    const other = setup({ store, userId: "u2" });
+    expect((await handleAnalyzeRequest(post(bodyFor(2, 10)), other.handlerDeps)).status).toBe(200);
+    expect(store.rows.size).toBe(7);
+  });
+
+  it("gives the places back when the provider fails", async () => {
+    const { store, handlerDeps } = setup({ answer: () => new Response("nope", { status: 500 }) });
+    const res = await handleAnalyzeRequest(post(bodyFor(3)), handlerDeps);
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(store.rows.size).toBe(0);
+  });
+
+  it("429s from the per-IP limiter before any place is taken", async () => {
+    const { store, handlerDeps } = setup();
+    const limiter: LookupLimiter = { check: async () => { throw new RateLimitError("slow down", 90); } };
+    const res = await handleAnalyzeRequest(post(bodyFor(3)), { ...handlerDeps, open: async () => ({ limiter }) });
+    expect(res.status).toBe(429);
+    expect(store.rows.size).toBe(0);
   });
 });

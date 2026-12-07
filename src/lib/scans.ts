@@ -51,6 +51,8 @@ type ScanDoc = {
   signals: SignalMetric[];
   uploads: Upload[];
   result: unknown;
+  /** The videos chosen for the free deep audit. */
+  deepAudit?: string[];
   /** Approximate size of `uploads` + `result`, for the per-user storage cap. */
   bytes?: number;
 };
@@ -96,6 +98,8 @@ export type ScanStore = {
   deleteScan(userId: string, scanId: string): Promise<boolean>;
   /** True when this user had the channel. Deletes its scans too. */
   removeChannel(userId: string, channelId: string): Promise<boolean>;
+  /** Replaces the deep-audit selection of one of this user's scans. True when that scan exists. */
+  setDeepAudit(userId: string, scanId: string, videoIds: readonly string[]): Promise<boolean>;
   /** The channel's action items, biggest impact first. */
   listActionItems(userId: string, channelId: string): Promise<ActionItem[]>;
   /** Changes the status and/or note of one of this user's items; null when it isn't theirs. */
@@ -228,6 +232,7 @@ export function mongoScanStore(db: Db): ScanStore {
         })),
         uploads: input.uploads as Upload[],
         result: input.result,
+        ...(input.deepAudit ? { deepAudit: input.deepAudit } : {}),
         bytes,
       };
       const inserted = await scans.insertOne(doc);
@@ -320,7 +325,14 @@ export function mongoScanStore(db: Db): ScanStore {
         level: r.level,
         uploads: r.uploads,
         result: r.result as RiskResult,
+        ...(r.deepAudit ? { deepAudit: r.deepAudit } : {}),
       };
+    },
+
+    async setDeepAudit(userId, scanId, videoIds) {
+      if (!scanIdSchema.safeParse(scanId).success) return false;
+      const done = await scans.updateOne({ _id: new ObjectId(scanId), userId }, { $set: { deepAudit: [...videoIds] } });
+      return done.matchedCount > 0;
     },
 
     async deleteScan(userId, scanId) {

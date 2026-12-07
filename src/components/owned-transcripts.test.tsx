@@ -17,6 +17,8 @@ const upload = (n: number, views: number): Upload => ({
   isShort: false,
 });
 const uploads = Array.from({ length: 12 }, (_, i) => upload(i, 1000 - i));
+const ids = (n: number) => uploads.slice(0, n).map((u) => u.videoId);
+const SEL = ids(5); // the free deep audit: 5 videos
 
 afterEach(() => {
   cleanup();
@@ -50,10 +52,18 @@ const ok = (videoId: string, kind: "manual" | "auto" = "auto") => ({
   transcript: { text: `words for ${videoId} here`, words: 4, spokenSeconds: 3 },
 });
 
-function Harness({ sources = {} as Record<string, TranscriptSource>, onFetched }: { sources?: Record<string, TranscriptSource>; onFetched?: (i: TranscriptItem[]) => void }) {
+function Harness({
+  sources = {} as Record<string, TranscriptSource>,
+  onFetched,
+  selection = SEL,
+}: {
+  sources?: Record<string, TranscriptSource>;
+  onFetched?: (i: TranscriptItem[]) => void;
+  selection?: string[];
+}) {
   const [, force] = useState(0);
   void force;
-  return <OwnedTranscripts channelId={UC} uploads={uploads} sources={sources} onFetched={onFetched ?? (() => {})} />;
+  return <OwnedTranscripts channelId={UC} uploads={uploads} selection={selection} sources={sources} onFetched={onFetched ?? (() => {})} />;
 }
 
 describe("OwnedTranscripts", () => {
@@ -72,7 +82,7 @@ describe("OwnedTranscripts", () => {
     }
   });
 
-  it("fetches the 5 most viewed videos in one batch and reports them as transcript: auto", async () => {
+  it("fetches the 5 selected videos in one batch and reports them as transcript: auto", async () => {
     const calls = stub({ captions: (b) => ({ body: { videos: b!.cachedOnly ? [] : b!.videoIds.map((id) => ok(id)), unitsSpent: 1255 } }) });
     const onFetched = vi.fn();
     render(<Harness onFetched={onFetched} sources={{}} />);
@@ -100,13 +110,34 @@ describe("OwnedTranscripts", () => {
         },
       }),
     });
-    const { rerender } = render(<OwnedTranscripts channelId={UC} uploads={uploads} sources={{}} onFetched={() => {}} />);
+    const { rerender } = render(<OwnedTranscripts channelId={UC} uploads={uploads} selection={SEL} sources={{}} onFetched={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: /Fetch 5 transcripts/ }));
     await screen.findByText(/YouTube didn.t allow downloading/);
-    rerender(<OwnedTranscripts channelId={UC} uploads={uploads} sources={{ [a]: "uploaded", [b]: "auto" }} onFetched={() => {}} />);
+    rerender(<OwnedTranscripts channelId={UC} uploads={uploads} selection={SEL} sources={{ [a]: "uploaded", [b]: "auto" }} onFetched={() => {}} />);
     expect(screen.getByText(/Video 0/).parentElement).toHaveTextContent("transcript: uploaded");
     expect(screen.getByText(/Video 1/).parentElement).toHaveTextContent("transcript: auto (your captions, en)");
     expect(screen.getByText(/Video 2/).parentElement).toHaveTextContent("transcript: none. YouTube didn't allow downloading");
+  });
+
+  it("fetches only the selected videos, in the order of the selection, not the most viewed", async () => {
+    const picked = [uploads[7].videoId, uploads[3].videoId];
+    const calls = stub({ captions: (b) => ({ body: { videos: b!.cachedOnly ? [] : b!.videoIds.map((id) => ok(id)), unitsSpent: 0 } }) });
+    render(<Harness selection={picked} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch 2 transcripts" }));
+    await waitFor(() => expect(calls.filter((c) => !c.body!.cachedOnly)).toHaveLength(1));
+    expect(calls.filter((c) => !c.body!.cachedOnly)[0].body!.videoIds).toEqual(picked);
+  });
+
+  it("shows the server's locked message when the channel's deep-audit places are used up", async () => {
+    const [first] = SEL;
+    stub({
+      captions: (b) => ({
+        body: { videos: b!.cachedOnly ? [] : [{ videoId: first, status: "locked", message: "Deep audit — Pro (coming soon). The free deep audit covers 5 videos." }], unitsSpent: 0 },
+      }),
+    });
+    render(<Harness selection={[first]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch 1 transcript" }));
+    expect(await screen.findByText(/Deep audit — Pro \(coming soon\)/)).toBeInTheDocument();
   });
 
   it("loops over batches of 5 for 10 videos and stops with a message when the budget runs out", async () => {
@@ -125,10 +156,8 @@ describe("OwnedTranscripts", () => {
         };
       },
     });
-    render(<Harness />);
-    await screen.findByRole("button", { name: /Fetch 5 transcripts/ });
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "10" } });
-    fireEvent.click(screen.getByRole("button", { name: "Fetch 10 transcripts" }));
+    render(<Harness selection={ids(10)} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Fetch 10 transcripts" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Try again after");
     expect(calls.filter((c) => !c.body!.cachedOnly)).toHaveLength(2);
   });
@@ -148,7 +177,7 @@ describe("OwnedTranscripts", () => {
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.every((c) => c.body!.cachedOnly)).toBe(true);
     expect(calls).toHaveLength(1); // one request, so it costs a single use of the hourly limit
-    expect(calls.every((c) => c.body!.videoIds.length <= 10)).toBe(true);
+    expect(calls[0].body!.videoIds).toEqual(SEL); // only the selection is looked up
   });
 
   it("disables the button when every video already has a transcript", async () => {

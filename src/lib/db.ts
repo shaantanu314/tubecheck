@@ -88,6 +88,13 @@ export async function createIndexes(db: Db): Promise<void> {
     db.collection("youtube_connections").createIndexes([{ key: { userId: 1 }, name: "userId_unique", unique: true }]),
     // Transcripts cached per user (filled by the captions feature), so disconnecting can delete them by user.
     db.collection("caption_cache").createIndexes([{ key: { userId: 1, videoId: 1 }, name: "user_video_lookup" }]),
+    // Deep-audit slots: one row per user, channel and video, removed 30 days after it was taken.
+    db.collection("deep_audit_slots").createIndexes([
+      { key: { userId: 1, channelId: 1, videoId: 1 }, name: "user_channel_video_unique", unique: true },
+      { key: { claimedAt: 1 }, name: "claimedAt_ttl", expireAfterSeconds: 30 * DAY_SECONDS },
+    ]),
+    // Pro waitlist: one entry per user.
+    db.collection("waitlist").createIndexes([{ key: { userId: 1 }, name: "userId_unique", unique: true }]),
     // Per-video watch time from YouTube Analytics: one row per user and channel, discarded 24h after it was fetched.
     db.collection("analytics_cache").createIndexes([
       { key: { userId: 1, channelId: 1 }, name: "user_channel_unique", unique: true },

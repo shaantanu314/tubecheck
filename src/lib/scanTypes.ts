@@ -7,6 +7,7 @@
  * Raw caption text is never part of a `result` (only derived numbers), so it is never stored.
  */
 import { z } from "zod";
+import { DEEP_AUDIT, deepAuditSelectionSchema } from "./deepAudit";
 import type { Level, RiskResult } from "./risk";
 import type { Upload } from "./youtube";
 
@@ -128,7 +129,12 @@ export const saveScanSchema = z.object({
   channelTitle: z.string().trim().min(1).max(200),
   uploads: z.array(uploadSchema).min(1).max(SCAN_LIMITS.maxUploads),
   result: resultSchema,
+  /** The videos chosen for the free deep audit (at most 5), saved with the scan. */
+  deepAudit: deepAuditSelectionSchema.optional(),
 });
+
+/** PATCH /api/scans/<id>: the creator swapped videos in the deep audit after the scan was saved. */
+export const deepAuditPatchSchema = z.object({ deepAudit: deepAuditSelectionSchema });
 
 export type SaveScanInput = z.infer<typeof saveScanSchema>;
 
@@ -166,6 +172,8 @@ export type SavedScan = {
   level: Level;
   uploads: Upload[];
   result: RiskResult;
+  /** The deep-audit selection saved with the scan; absent on scans saved before the deep audit existed. */
+  deepAudit?: string[];
 };
 
 const cut = (s: string, max: number) => (s.length <= max ? s : s.slice(0, max));
@@ -176,6 +184,7 @@ export function buildSaveScanInput(args: {
   channelTitle: string;
   uploads: readonly Upload[];
   result: RiskResult;
+  deepAudit?: readonly string[];
 }): SaveScanInput {
   return {
     channelId: args.channelId,
@@ -191,6 +200,7 @@ export function buildSaveScanInput(args: {
       isShort: u.isShort,
     })),
     result: args.result as unknown as SaveScanInput["result"],
+    ...(args.deepAudit ? { deepAudit: args.deepAudit.slice(0, DEEP_AUDIT.size) } : {}),
   };
 }
 

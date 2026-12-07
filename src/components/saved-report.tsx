@@ -3,6 +3,8 @@
 import { Component, type ComponentProps, type ReactNode } from "react";
 import { ReportView } from "@/components/report-view";
 import type { ActionItem } from "@/lib/actionItems";
+import { candidatesFrom, defaultSelection } from "@/lib/deepAudit";
+import type { RiskResult } from "@/lib/risk";
 import { readSavedResult, type SavedScan } from "@/lib/scanTypes";
 
 /** A saved scan shown with the same report view as a fresh check. A scan that no longer fits shows a notice, not a crash. */
@@ -32,7 +34,23 @@ export function SavedReport({
   if (!result) return <p role="alert" className="rounded-xl bg-surface-muted px-4 py-3 text-sm">{NOTICE}</p>;
   return (
     <Boundary>
-      <ReportView channelTitle={scan.channelTitle} uploads={scan.uploads} result={result} actionItems={actionItems} focus={focus} />
+      <Saved scan={scan} result={result} actionItems={actionItems} focus={focus} />
     </Boundary>
   );
+}
+
+function Saved({
+  scan,
+  result,
+  actionItems,
+  focus,
+}: {
+  scan: SavedScan;
+  result: RiskResult;
+  actionItems?: readonly ActionItem[];
+  focus?: ComponentProps<typeof ReportView>["focus"];
+}) {
+  // Scans saved before the deep audit existed have no selection: show the suggested one.
+  const selected = scan.deepAudit ?? defaultSelection(candidatesFrom(scan.uploads, result));
+  return <ReportView channelTitle={scan.channelTitle} uploads={scan.uploads} result={result} actionItems={actionItems} focus={focus} deepAudit={{ channelId: scan.channelId, selected }} />;
 }

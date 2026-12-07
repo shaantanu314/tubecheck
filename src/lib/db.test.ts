@@ -32,6 +32,11 @@ describe.skipIf(!process.env.MONGODB_URI_TEST)("db indexes", () => {
     expect(ledger.find((i) => i.name === "updatedAt_ttl")?.expireAfterSeconds).toBe(3 * 86400);
     const connections = await db.collection("youtube_connections").indexes();
     expect(connections.find((i) => i.name === "userId_unique")?.unique).toBe(true);
+    const slots = await db.collection("deep_audit_slots").indexes();
+    expect(slots.find((i) => i.name === "user_channel_video_unique")?.unique).toBe(true);
+    expect(slots.find((i) => i.name === "claimedAt_ttl")?.expireAfterSeconds).toBe(30 * 86400);
+    const waitlist = await db.collection("waitlist").indexes();
+    expect(waitlist.find((i) => i.name === "userId_unique")?.unique).toBe(true);
     const analytics = await db.collection("analytics_cache").indexes();
     expect(analytics.find((i) => i.name === "user_channel_unique")?.unique).toBe(true);
     expect(analytics.find((i) => i.name === "fetchedAt_ttl")?.expireAfterSeconds).toBe(86400);

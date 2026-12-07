@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { result, uploads } from "@/test/reportFixture";
 import { RateLimitError } from "./rateLimit";
 import { ChannelLimitError, StorageLimitError, type ScanStore } from "./scans";
-import { handleDeleteScan, handleRemoveChannel, handleSaveScan, handleUpdateActionItem, type ScanApiDeps } from "./scansHandler";
+import { handleDeleteScan, handleRemoveChannel, handleSaveScan, handleSetDeepAudit, handleUpdateActionItem, type ScanApiDeps } from "./scansHandler";
 import { buildSaveScanInput, SCAN_LIMITS } from "./scanTypes";
 import { UnauthorizedError } from "./session";
 
@@ -15,6 +15,7 @@ function fakeStore(over: Partial<ScanStore> = {}): ScanStore {
     getScan: vi.fn(async () => null),
     deleteScan: vi.fn(async () => true),
     removeChannel: vi.fn(async () => true),
+    setDeepAudit: vi.fn(async () => true),
     listActionItems: vi.fn(async () => []),
     updateActionItem: vi.fn(async () => null),
     ensureActionItems: vi.fn(async () => []),
@@ -127,6 +128,41 @@ describe("DELETE /api/scans/[scanId] and /api/channels/[channelId]", () => {
     expect((await handleRemoveChannel(del(), "a b", deps(store))).status).toBe(404);
     expect(store.deleteScan).not.toHaveBeenCalled();
     expect(store.removeChannel).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/scans/<id> (deep-audit selection)", () => {
+  const patch = (b: unknown) => new Request("http://localhost/api/scans/x", { method: "PATCH", body: typeof b === "string" ? b : JSON.stringify(b) });
+
+  it("saves a selection of at most 5 videos for the signed-in user's own scan", async () => {
+    const store = fakeStore();
+    const res = await handleSetDeepAudit(patch({ deepAudit: ["a1", "b2"], userId: "someone-else" }), SCAN, deps(store));
+    expect(res.status).toBe(200);
+    expect(store.setDeepAudit).toHaveBeenCalledWith("user-a", SCAN, ["a1", "b2"]);
+  });
+
+  it("401s when signed out, 404s for another user's or an invalid scan id", async () => {
+    const store = fakeStore({ setDeepAudit: vi.fn(async () => false) });
+    expect((await handleSetDeepAudit(patch({ deepAudit: [] }), SCAN, deps(store, false))).status).toBe(401);
+    expect((await handleSetDeepAudit(patch({ deepAudit: [] }), SCAN, deps(store))).status).toBe(404);
+    expect((await handleSetDeepAudit(patch({ deepAudit: [] }), "not-an-id", deps(store))).status).toBe(404);
+  });
+
+  it("rejects more than 5 videos, duplicates, bad ids and bad JSON", async () => {
+    const store = fakeStore();
+    for (const b of [{ deepAudit: ["a", "b", "c", "d", "e", "f"] }, { deepAudit: ["a", "a"] }, { deepAudit: ["a$"] }, { nope: 1 }, "{bad"]) {
+      expect((await handleSetDeepAudit(patch(b), SCAN, deps(store))).status).toBe(400);
+    }
+    expect(store.setDeepAudit).not.toHaveBeenCalled();
+  });
+
+  it("saves the selection with a new scan and refuses a 6-video one", async () => {
+    const store = fakeStore();
+    const ok = await handleSaveScan(post({ ...body(), deepAudit: ["a1", "b2"] }), deps(store));
+    expect(ok.status).toBe(201);
+    expect((store.save as ReturnType<typeof vi.fn>).mock.calls[0][1].deepAudit).toEqual(["a1", "b2"]);
+    const bad = await handleSaveScan(post({ ...body(), deepAudit: ["a", "b", "c", "d", "e", "f"] }), deps(fakeStore()));
+    expect(bad.status).toBe(400);
   });
 });
 

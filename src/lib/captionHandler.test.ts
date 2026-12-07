@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { memoryStore } from "@/test/slots";
 import { handleCaptionFetch } from "./captionHandler";
+import { createDeepAuditSlots } from "./deepAuditSlots";
 import type { CaptionFetcher, FetchResult } from "./captionFetch";
 import { UserBudgetError } from "./captionLimits";
 import { RateLimitError } from "./rateLimit";
@@ -153,5 +155,93 @@ describe("POST /api/captions/fetch", () => {
     expect(res.status).toBe(429);
     expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(3000);
     expect((await res.json()).error).toMatch(/your share of today's YouTube budget \(3,000 units a day\)/);
+  });
+});
+
+describe("POST /api/captions/fetch: the free deep audit (5 videos per channel per 30 days)", () => {
+  const vid = (n: number) => `aaaaaaaaa${String(n).padStart(2, "0")}`;
+  const got = (id: string): FetchResult["videos"][number] => ({
+    videoId: id,
+    status: "fetched",
+    kind: "auto",
+    lang: "en",
+    transcript: { text: "words", words: 1, spokenSeconds: 1 },
+  });
+
+  function withSlots(fetchImpl: CaptionFetcher["fetch"], store = memoryStore()) {
+    const { d } = deps(fetchImpl);
+    const slots = createDeepAuditSlots({ store });
+    return { d: { ...d, deepAudit: async () => slots }, store, slots };
+  }
+
+  it("downloads only for videos with a place; the 6th video comes back locked and is never sent to YouTube", async () => {
+    const fetchImpl = vi.fn(async (_u: string, i: { videoIds: readonly string[] }) => ({ videos: i.videoIds.map(got), unitsSpent: 251 * i.videoIds.length }));
+    const { d } = withSlots(fetchImpl);
+    const first = await (await handleCaptionFetch(post({ channelId: UC, videoIds: [0, 1, 2, 3].map(vid) }), d)).json();
+    expect(first.videos.map((v: { status: string }) => v.status)).toEqual(["fetched", "fetched", "fetched", "fetched"]);
+
+    const second = await (await handleCaptionFetch(post({ channelId: UC, videoIds: [3, 4, 5, 6].map(vid) }), d)).json();
+    expect(fetchImpl).toHaveBeenLastCalledWith("u1", { channelId: UC, videoIds: [vid(3), vid(4)] });
+    expect(second.videos.map((v: { videoId: string; status: string }) => [v.videoId, v.status])).toEqual([
+      [vid(3), "fetched"],
+      [vid(4), "fetched"],
+      [vid(5), "locked"],
+      [vid(6), "locked"],
+    ]);
+    expect(second.videos[2].message).toMatch(/Deep audit — Pro \(coming soon\)/);
+  });
+
+  it("answers locked without calling the fetcher at all when no place is left", async () => {
+    const fetchImpl = vi.fn(async (_u: string, i: { videoIds: readonly string[] }) => ({ videos: i.videoIds.map(got), unitsSpent: 0 }));
+    const { d } = withSlots(fetchImpl);
+    await handleCaptionFetch(post({ channelId: UC, videoIds: [0, 1, 2, 3, 4].map(vid) }), d);
+    fetchImpl.mockClear();
+    const res = await handleCaptionFetch(post({ channelId: UC, videoIds: [vid(9)] }), d);
+    expect(res.status).toBe(200);
+    expect((await res.json()).videos).toEqual([expect.objectContaining({ videoId: vid(9), status: "locked" })]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("counts per signed-in user: another account has its own 5 places on the same channel", async () => {
+    const fetchImpl = vi.fn(async (_u: string, i: { videoIds: readonly string[] }) => ({ videos: i.videoIds.map(got), unitsSpent: 0 }));
+    const { d } = withSlots(fetchImpl);
+    await handleCaptionFetch(post({ channelId: UC, videoIds: [0, 1, 2, 3, 4].map(vid) }), d);
+    d.requireUser.mockResolvedValue({ ...user, id: "u2" });
+    const res = await (await handleCaptionFetch(post({ channelId: UC, videoIds: [vid(7)] }), d)).json();
+    expect(res.videos[0].status).toBe("fetched");
+  });
+
+  it("gives a place back when the transcript could not be fetched, or the request fails", async () => {
+    const failing = vi.fn(async (_u: string, i: { videoIds: readonly string[] }) => ({
+      videos: i.videoIds.map((id) => ({ videoId: id, status: "forbidden" as const, message: "no" })),
+      unitsSpent: 200,
+    }));
+    const { d, store } = withSlots(failing);
+    await handleCaptionFetch(post({ channelId: UC, videoIds: [0, 1, 2, 3, 4].map(vid) }), d);
+    expect(store.rows.size).toBe(0);
+
+    const boom = withSlots(async () => {
+      throw new YtConnectError("not_owner");
+    });
+    expect((await handleCaptionFetch(post({ channelId: UC, videoIds: [vid(0)] }), boom.d)).status).toBe(403);
+    expect(boom.store.rows.size).toBe(0);
+  });
+
+  it("says why when the account already uses places on 10 channels", async () => {
+    const fetchImpl = vi.fn(async (_u: string, i: { videoIds: readonly string[] }) => ({ videos: i.videoIds.map(got), unitsSpent: 0 }));
+    const { d } = withSlots(fetchImpl);
+    for (let n = 0; n < 10; n++) await handleCaptionFetch(post({ channelId: `UC${String(n).padStart(22, "0")}`, videoIds: [vid(0)] }), d);
+    fetchImpl.mockClear();
+    const res = await (await handleCaptionFetch(post({ channelId: UC, videoIds: [vid(0)] }), d)).json();
+    expect(res.videos[0]).toMatchObject({ status: "locked", message: expect.stringMatching(/up to 10 channels per account/) });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("cachedOnly requests never take a place", async () => {
+    const fetchImpl = vi.fn(async () => ({ videos: [], unitsSpent: 0 }));
+    const { d, store } = withSlots(fetchImpl);
+    await handleCaptionFetch(post({ channelId: UC, videoIds: [0, 1, 2].map(vid), cachedOnly: true }), d);
+    expect(store.rows.size).toBe(0);
+    expect(fetchImpl).toHaveBeenCalled();
   });
 });

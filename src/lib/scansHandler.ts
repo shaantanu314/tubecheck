@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { updateActionItemSchema } from "./actionItems";
 import { RateLimitError } from "./rateLimit";
 import { ChannelLimitError, StorageLimitError, type ScanStore } from "./scans";
-import { channelIdSchema, SCAN_LIMITS, saveScanSchema, scanIdSchema } from "./scanTypes";
+import { channelIdSchema, deepAuditPatchSchema, SCAN_LIMITS, saveScanSchema, scanIdSchema } from "./scanTypes";
 import { UnauthorizedError } from "./session";
 
 /** Server only. The logic behind /api/scans and /api/channels, with its dependencies injectable for tests. */
@@ -96,6 +96,28 @@ export async function handleUpdateActionItem(request: Request, itemId: string, d
     if (!parsed.success) return json({ error: "That update doesn't look right." }, 400);
     const item = await (await deps.store()).updateActionItem(user.id, itemId, parsed.data);
     return item ? json({ item }) : json({ error: "Action item not found." }, 404);
+  } catch (err) {
+    return failure(err);
+  }
+}
+
+/** PATCH /api/scans/<id> { deepAudit: [≤5 video ids] }: updates the selection saved with this user's scan. */
+export async function handleSetDeepAudit(request: Request, scanId: string, deps: ScanApiDeps): Promise<Response> {
+  try {
+    const user = await deps.requireUser(request.headers);
+    if (!scanIdSchema.safeParse(scanId).success) return json({ error: "Scan not found." }, 404);
+    const text = await readLimited(request, 4_096);
+    if (text === null) return json({ error: "That request is too large." }, 413);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      return json({ error: "We couldn't read that request." }, 400);
+    }
+    const parsed = deepAuditPatchSchema.safeParse(raw);
+    if (!parsed.success) return json({ error: "That selection doesn't look right." }, 400);
+    const ok = await (await deps.store()).setDeepAudit(user.id, scanId, parsed.data.deepAudit);
+    return ok ? json({ ok: true }) : json({ error: "Scan not found." }, 404);
   } catch (err) {
     return failure(err);
   }
