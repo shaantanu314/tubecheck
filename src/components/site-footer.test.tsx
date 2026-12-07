@@ -9,6 +9,7 @@ describe("<SiteFooter />", () => {
     render(<SiteFooter year={2031} />);
     expect(screen.getByRole("contentinfo")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Check my channel" })).toHaveAttribute("href", "/check");
+    expect(screen.getByRole("link", { name: "YouTube rules" })).toHaveAttribute("href", "/policy");
     expect(screen.getByRole("link", { name: "How it works" })).toHaveAttribute("href", "/#how-it-works");
     expect(screen.getByText(/Not affiliated with YouTube/)).toBeInTheDocument();
     expect(screen.getByText(/only if you click the optional AI analysis/)).toBeInTheDocument();

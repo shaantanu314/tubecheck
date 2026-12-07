@@ -21,7 +21,11 @@ export default function CheckPage(props: Props) {
       <h1 className="text-3xl font-semibold tracking-tight">Check your channel</h1>
       <p className="text-muted">
         Paste your channel, optionally add your captions and Studio export, and get a ranked list of fixes before you
-        apply or appeal.
+        apply or appeal. It checks your channel against YouTube&rsquo;s generic/repetitive and reused-content rules;{" "}
+        <Link href="/policy" className="font-medium text-link underline underline-offset-4">
+          see what each rule means and what we can&rsquo;t check
+        </Link>
+        .
       </p>
       <Suspense fallback={<p className="text-muted">Loading…</p>}>
         <Flow {...props} />

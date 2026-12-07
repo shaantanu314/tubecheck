@@ -182,7 +182,12 @@ export function Hero() {
 
           <p data-hero-reveal className="max-w-xl text-lg leading-8 text-muted">
             Find which of your videos will trip YouTube&apos;s inauthentic / reused
-            content review, before you apply or appeal.
+            content review, before you apply or appeal. It checks your channel against YouTube&apos;s generic/repetitive and
+            reused-content rules (
+            <Link href="/policy" className="font-medium text-link underline underline-offset-4">
+              what each rule means
+            </Link>
+            ).
           </p>
 
           <div data-hero-reveal className="flex w-full flex-col items-start gap-4">
