@@ -9,6 +9,7 @@ export const navLinks = [
   { href: "/#how-it-works", label: "How it works" },
   { href: "/#privacy", label: "Privacy" },
   { href: "/#faq", label: "FAQ" },
+  { href: "/label-check", label: "AI label check" },
 ];
 
 export function SiteHeader() {

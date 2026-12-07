@@ -16,6 +16,7 @@ export function SiteFooter({ year }: { year: number }) {
         <nav aria-label="Footer" className="flex flex-col gap-3 text-sm">
           <h2 className="font-semibold">Product</h2>
           <Link href="/check" className="text-muted hover:text-foreground">Check my channel</Link>
+          <Link href="/label-check" className="text-muted hover:text-foreground">AI label check</Link>
           <Link href="/#how-it-works" className="text-muted hover:text-foreground">How it works</Link>
           <Link href="/#faq" className="text-muted hover:text-foreground">FAQ</Link>
           <Link href="/pricing" className="text-muted hover:text-foreground">Pricing</Link>

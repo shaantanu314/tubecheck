@@ -195,6 +195,13 @@ export function Hero() {
               </Link>
             </div>
             <p className="text-sm text-muted">Your captions stay in your browser unless you ask for AI analysis.</p>
+            <p className="text-sm text-muted">
+              Posting AI-made video or images?{" "}
+              <Link href="/label-check" className="font-medium text-link underline underline-offset-4">
+                Check which AI labels your file carries
+              </Link>
+              .
+            </p>
           </div>
         </div>
 
