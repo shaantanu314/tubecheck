@@ -12,12 +12,15 @@ import {
 import {
   ACTION_LIMITS,
   deriveActionItems,
+  reopenNote,
+  verifyActionItems,
   type ActionItem,
   type ActionItemUpdate,
   type ActionStatus,
   type DerivedItem,
 } from "./actionItems";
 import type { Level, RiskResult, SignalId } from "./risk";
+import { formatScanDate } from "./scanFormat";
 import type { Upload } from "./youtube";
 
 /**
@@ -70,6 +73,8 @@ type ItemDoc = {
   impact: number;
   status: ActionStatus;
   note: string;
+  /** Date of the scan that showed the problem gone, when Tube Check marked the item done itself. */
+  verifiedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -124,6 +129,7 @@ function toItem(d: ItemDoc): ActionItem {
     impact: d.impact,
     status: d.status,
     note: d.note,
+    ...(d.verifiedAt ? { verifiedAt: iso(d.verifiedAt) } : {}),
     createdAt: iso(d.createdAt),
     updatedAt: iso(d.updatedAt),
   };
@@ -190,6 +196,35 @@ export function mongoScanStore(db: Db): ScanStore {
         .toArray();
       if (drop.length > 0) await items.deleteMany({ userId, channelId, _id: { $in: drop.map((d) => d._id!) } });
     }
+  }
+
+  /**
+   * A new scan settles what it can on its own (see `verifyActionItems`): to do items whose problem is gone become done
+   * (verified, dated with this scan), and items verified earlier whose problem is back return to to do with a note.
+   * Every write names the status it expects, so a change the user makes at the same moment is never overwritten.
+   */
+  async function verifyItems(userId: string, channelId: string, result: RiskResult, now: Date) {
+    const open = await items.find({ userId, channelId, status: { $in: ["todo", "done"] } }).toArray();
+    const found = open.map(toItem);
+    const { verify, reopen } = verifyActionItems(found, result);
+    const ops = [
+      ...verify.map((key) => ({
+        updateOne: {
+          filter: { userId, channelId, key, status: "todo" as const },
+          update: { $set: { status: "done" as const, verifiedAt: now, updatedAt: now } },
+        },
+      })),
+      ...reopen.map((key) => ({
+        updateOne: {
+          filter: { userId, channelId, key, status: "done" as const, verifiedAt: { $exists: true } },
+          update: {
+            $set: { status: "todo" as const, note: reopenNote(found.find((i) => i.key === key)?.note ?? "", formatScanDate(now.toISOString())), updatedAt: now },
+            $unset: { verifiedAt: "" as const },
+          },
+        },
+      })),
+    ];
+    if (ops.length > 0) await items.bulkWrite(ops, { ordered: false });
   }
 
   async function listItems(userId: string, channelId: string): Promise<ActionItem[]> {
@@ -260,6 +295,7 @@ export function mongoScanStore(db: Db): ScanStore {
       // make the save look failed (the next save derives the items again).
       try {
         await upsertItems(userId, channelId, deriveActionItems(result, input.uploads), now);
+        await verifyItems(userId, channelId, result, now);
       } catch {
         // See above.
       }
@@ -369,7 +405,9 @@ export function mongoScanStore(db: Db): ScanStore {
       const set: Partial<ItemDoc> = { updatedAt: new Date() };
       if (patch.status !== undefined) set.status = patch.status;
       if (patch.note !== undefined) set.note = patch.note.trim();
-      const updated = await items.findOneAndUpdate({ _id: new ObjectId(itemId), userId }, { $set: set }, { returnDocument: "after" });
+      // A status the user sets is theirs: it no longer counts as "verified by a scan".
+      const update = patch.status !== undefined ? { $set: set, $unset: { verifiedAt: "" as const } } : { $set: set };
+      const updated = await items.findOneAndUpdate({ _id: new ObjectId(itemId), userId }, update, { returnDocument: "after" });
       return updated ? toItem(updated) : null;
     },
   };

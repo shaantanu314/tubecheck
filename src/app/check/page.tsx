@@ -1,9 +1,21 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { CheckFlow } from "@/components/check-flow";
+import { channelIdSchema } from "@/lib/scanTypes";
 
 export const metadata = { title: "Check your channel — Tube Check" };
 
-export default function CheckPage() {
+type Props = { searchParams: Promise<{ channel?: string | string[] }> };
+
+/** "Re-scan with captions" from a channel's page arrives with `?channel=` and the channel already filled in. */
+async function Flow({ searchParams }: Props) {
+  const { channel } = await searchParams;
+  const wanted = Array.isArray(channel) ? channel[0] : channel;
+  const initialInput = wanted && channelIdSchema.safeParse(wanted).success ? wanted : "";
+  return <CheckFlow initialInput={initialInput} />;
+}
+
+export default function CheckPage(props: Props) {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-5 py-12 sm:py-20">
       <h1 className="text-3xl font-semibold tracking-tight">Check your channel</h1>
@@ -11,7 +23,9 @@ export default function CheckPage() {
         Paste your channel, optionally add your captions and Studio export, and get a ranked list of fixes before you
         apply or appeal.
       </p>
-      <CheckFlow />
+      <Suspense fallback={<p className="text-muted">Loading…</p>}>
+        <Flow {...props} />
+      </Suspense>
       <Link href="/" className="font-medium text-link underline underline-offset-4">
         Back to home
       </Link>

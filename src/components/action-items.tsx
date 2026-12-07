@@ -14,6 +14,7 @@ import {
   type ActionStatus,
 } from "@/lib/actionItems";
 import { videoUrl } from "@/lib/report";
+import { formatScanDate } from "@/lib/scanFormat";
 
 /**
  * The Action items panel: the plan as a checklist grouped by impact (biggest first), with a status and a note per item.
@@ -121,6 +122,11 @@ function Item({
         </span>
       </div>
       <p className="break-words text-sm text-muted">{item.detail}</p>
+      {item.status === "done" && item.verifiedAt ? (
+        <p className="w-fit rounded-full bg-risk-low-soft px-2.5 py-0.5 text-xs font-semibold text-risk-low">
+          Done (verified): gone in the scan of {formatScanDate(item.verifiedAt)}
+        </p>
+      ) : null}
       {item.videoIds.length > 0 && (
         <p className="break-words text-sm">
           <span className="font-medium">Videos: </span>

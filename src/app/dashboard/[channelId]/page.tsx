@@ -5,9 +5,12 @@ import { DeleteButton } from "@/components/delete-button";
 import { RiskChip } from "@/components/risk-chip";
 import { ChannelHealthPanel } from "@/components/channel-health";
 import { ChannelWorkspace } from "@/components/channel-workspace";
+import { RescanButton } from "@/components/rescan-button";
+import { WhatChanged } from "@/components/what-changed";
 import { looksFixedKeys, type ActionItem } from "@/lib/actionItems";
 import { getDb } from "@/lib/db";
 import { buildHealth, isMetricId, type ChannelHealth, type HealthScan } from "@/lib/health";
+import { diffScans, type ScanDiff } from "@/lib/rescan";
 import { formatScanDate } from "@/lib/scanFormat";
 import { mongoScanStore } from "@/lib/scans";
 import { channelIdSchema, readSavedResult, scanIdSchema, type SavedScan, type ScanListItem } from "@/lib/scanTypes";
@@ -28,6 +31,7 @@ async function History({ params, searchParams }: Props) {
   let items: ActionItem[] = [];
   let looksFixed: string[] = [];
   let health: ChannelHealth | null = null;
+  let diff: ScanDiff | null = null;
   try {
     const store = mongoScanStore(await getDb());
     list = await store.listScans(user.id, channelId);
@@ -43,6 +47,9 @@ async function History({ params, searchParams }: Props) {
           return s && result ? [{ id: s.id, scannedAt: s.scannedAt, uploads: s.uploads, result }] : [];
         });
       health = buildHealth(all, selected.id);
+      // What changed since the scan right before the one on screen (none for the first scan).
+      const at = all.findIndex((s) => s.id === selected!.id);
+      if (at > 0) diff = diffScans(all[at - 1], all[at]);
     }
 
     // Action items (derived now for a channel saved before they existed), and which open ones no longer show up in the
@@ -73,6 +80,8 @@ async function History({ params, searchParams }: Props) {
   return (
     <>
       <h1 className="min-w-0 break-words text-3xl font-semibold tracking-tight">{selected.channelTitle}</h1>
+      <RescanButton channelId={channelId} />
+      {diff ? <WhatChanged diff={diff} checkHref={`/check?channel=${encodeURIComponent(channelId)}`} /> : null}
       {health ? <ChannelHealthPanel health={health} channelId={channelId} /> : null}
       <section aria-labelledby="scans-h" className="flex flex-col gap-3">
         <h2 id="scans-h" className="text-xl font-semibold">

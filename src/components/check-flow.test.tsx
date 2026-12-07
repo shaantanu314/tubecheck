@@ -26,6 +26,11 @@ async function lookUp(value = "@fixture") {
 }
 
 describe("CheckFlow", () => {
+  it("starts with the channel filled in when the page was opened from a re-scan link", () => {
+    render(<CheckFlow initialInput="UCabc" />);
+    expect(screen.getByLabelText("Channel URL, @handle or channel ID")).toHaveValue("UCabc");
+  });
+
   it("shows a loading state, then the optional inputs and an Analyze button", async () => {
     let release!: (r: Response) => void;
     const f = vi.fn(() => new Promise<Response>((r) => (release = r)));

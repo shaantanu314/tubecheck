@@ -43,8 +43,8 @@ function isLookup(x: unknown): x is Lookup {
   return typeof o.channel?.title === "string" && Array.isArray(o.uploads);
 }
 
-export function CheckFlow() {
-  const [input, setInput] = useState("");
+export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {}) {
+  const [input, setInput] = useState(initialInput);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
   const [lookup, setLookup] = useState<Lookup | null>(null);

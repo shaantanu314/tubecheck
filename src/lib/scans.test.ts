@@ -14,6 +14,16 @@ function input(channelId: string, score: number, title = "My Channel") {
   r.summary.overallLevel = score >= 55 ? "high" : score >= 30 ? "medium" : "low";
   return buildSaveScanInput({ channelId, channelTitle: title, uploads, result: r });
 }
+/** The same channel after every problem was fixed: no signal fires on any video. */
+function quietInput(channelId: string) {
+  const r = structuredClone(result);
+  r.summary.overallScore = 10;
+  r.summary.overallLevel = "low";
+  r.summary.signalBreakdown = r.summary.signalBreakdown.map((s) => ({ ...s, videosFired: 0 }));
+  r.summary.plan = [];
+  r.videos = r.videos.map((v) => ({ ...v, reasons: [], level: "low" as const, score: 5, plan: { ...v.plan, fixFirst: [] } }));
+  return buildSaveScanInput({ channelId, channelTitle: "My Channel", uploads, result: r });
+}
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 // ---------------------------------------------------------------------------
@@ -286,6 +296,62 @@ describe.skipIf(!process.env.MONGODB_URI_TEST)("mongoScanStore (database)", () =
       expect(listed).toHaveLength(count); // nothing is hidden by the list's own limit
       expect(listed.some((i) => i.key.startsWith("plan:") || i.key.startsWith("video:vid"))).toBe(true); // this scan's items are kept
     }, 60_000);
+
+    it("a new scan marks fixed items done (verified) and reopens verified ones whose problem comes back", async () => {
+      const user = `user-${Math.random()}`;
+      await createIndexes(getDb());
+      await store().save(user, input("UCver", 61));
+      const first = await store().listActionItems(user, "UCver");
+      expect(first.map((i) => i.key).sort()).toEqual(["plan:titleTemplate", "video:vid00000001"]);
+      const wontFix = first.find((i) => i.key === "video:vid00000001")!;
+      await store().updateActionItem(user, wontFix.id, { status: "wont_fix" }); // the user's own choice stays
+
+      await tick();
+      await store().save(user, quietInput("UCver"));
+      let items = await store().listActionItems(user, "UCver");
+      const plan = items.find((i) => i.key === "plan:titleTemplate")!;
+      expect(plan.status).toBe("done");
+      expect(plan.verifiedAt).toBeDefined();
+      expect(items.find((i) => i.key === "video:vid00000001")).toMatchObject({ status: "wont_fix" });
+      expect(items.find((i) => i.key === "video:vid00000001")?.verifiedAt).toBeUndefined();
+
+      // The problem returns: the verified item is back to do, with a note and no verification stamp.
+      await tick();
+      await store().save(user, input("UCver", 61));
+      items = await store().listActionItems(user, "UCver");
+      const back = items.find((i) => i.key === "plan:titleTemplate")!;
+      expect(back.status).toBe("todo");
+      expect(back.verifiedAt).toBeUndefined();
+      expect(back.note).toMatch(/^Problem came back in the scan of \d{1,2} \w{3} \d{4}\.$/);
+    });
+
+    it("an item the user closes by hand is never reopened, and changing a status clears the verification", async () => {
+      const user = `user-${Math.random()}`;
+      await store().save(user, input("UChand", 61));
+      const [top] = await store().listActionItems(user, "UChand");
+      await store().updateActionItem(user, top.id, { status: "done", note: "retitled" });
+      await tick();
+      await store().save(user, input("UChand", 61)); // problem still there, but it was marked done by hand
+      expect((await store().listActionItems(user, "UChand")).find((i) => i.id === top.id)).toMatchObject({ status: "done", note: "retitled" });
+
+      await tick();
+      await store().save(user, quietInput("UChand"));
+      const verified = (await store().listActionItems(user, "UChand")).filter((i) => i.verifiedAt);
+      expect(verified.length).toBeGreaterThan(0);
+      const pick = verified[0];
+      const changed = await store().updateActionItem(user, pick.id, { status: "todo" });
+      expect(changed?.status).toBe("todo");
+      expect(changed?.verifiedAt).toBeUndefined();
+    });
+
+    it("a scan of another user's channel with the same id doesn't verify anyone else's items", async () => {
+      const a = `user-a-${Math.random()}`;
+      const b = `user-b-${Math.random()}`;
+      await store().save(a, input("UCshare", 61));
+      await tick();
+      await store().save(b, quietInput("UCshare"));
+      expect((await store().listActionItems(a, "UCshare")).every((i) => i.status === "todo")).toBe(true);
+    });
 
     it("removing the channel, or deleting its last scan, removes its items", async () => {
       const user = `user-${Math.random()}`;

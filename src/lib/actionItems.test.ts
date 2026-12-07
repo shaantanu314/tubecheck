@@ -8,7 +8,10 @@ import {
   groupByImpact,
   impactBand,
   looksFixedKeys,
+  problemState,
+  reopenNote,
   updateActionItemSchema,
+  verifyActionItems,
   type ActionItem,
 } from "./actionItems";
 import { buildReportMarkdown } from "./report";
@@ -183,5 +186,53 @@ describe("Markdown export of action items", () => {
   it("says so when nothing is open, and has no section without items (fresh reports)", () => {
     expect(buildReportMarkdown({ channelTitle: "C", uploads, result, actionItems: [item({ status: "done" })] })).toContain("Nothing left to do.");
     expect(buildReportMarkdown({ channelTitle: "C", uploads, result })).not.toContain("Open action items");
+  });
+});
+
+describe("verifyActionItems and problemState", () => {
+  const stored = (key: string, signal: "titleTemplate" | "uploadBurst", over: Record<string, unknown> = {}) =>
+    ({ key, signal, signals: [signal], status: "todo", ...over }) as never;
+  const quiet: RiskResult = {
+    ...result,
+    summary: { ...result.summary, signalBreakdown: result.summary.signalBreakdown.map((s) => ({ ...s, videosFired: 0 })) },
+    videos: result.videos.map((v) => ({ ...v, reasons: [] })),
+  };
+
+  it("verifies to do items whose problem cleared, and nothing else", () => {
+    const items = [
+      stored("plan:titleTemplate", "titleTemplate"),
+      stored("video:vid00000001", "titleTemplate"),
+      stored("video:gone", "titleTemplate"), // not in the scan: can't tell
+      stored("plan:uploadBurst", "uploadBurst"), // signal not reported: can't tell
+    ];
+    expect(verifyActionItems(items, quiet)).toEqual({ verify: ["plan:titleTemplate", "video:vid00000001"], reopen: [] });
+    expect(verifyActionItems(items, result)).toEqual({ verify: [], reopen: [] }); // still there
+  });
+
+  it("never verifies a signal this scan had no data for", () => {
+    const noData: RiskResult = {
+      ...quiet,
+      summary: { ...quiet.summary, signalBreakdown: quiet.summary.signalBreakdown.map((s) => ({ ...s, videosChecked: 0 })) },
+      videos: quiet.videos.map((v) => ({ ...v, breakdown: v.breakdown.map((b) => ({ ...b, status: "no-data" as const })) })),
+    };
+    expect(problemState(stored("plan:titleTemplate", "titleTemplate"), noData)).toBe("unknown");
+    expect(problemState(stored("video:vid00000001", "titleTemplate"), noData)).toBe("unknown");
+    expect(verifyActionItems([stored("plan:titleTemplate", "titleTemplate")], noData).verify).toEqual([]);
+  });
+
+  it("reopens only items Tube Check verified itself, when the problem is back", () => {
+    const items = [
+      stored("plan:titleTemplate", "titleTemplate", { status: "done", verifiedAt: "2026-11-28T10:00:00Z" }),
+      stored("video:vid00000001", "titleTemplate", { status: "done" }), // marked done by the user
+      stored("video:vid00000001", "titleTemplate", { status: "wont_fix", verifiedAt: "2026-11-28T10:00:00Z" }),
+    ];
+    expect(verifyActionItems(items, result)).toEqual({ verify: [], reopen: ["plan:titleTemplate"] });
+    expect(verifyActionItems(items, quiet)).toEqual({ verify: [], reopen: [] }); // still fixed: stays done
+  });
+
+  it("adds a dated note when an item is reopened, keeping the user's note and the length limit", () => {
+    expect(reopenNote("", "7 Dec 2026")).toBe("Problem came back in the scan of 7 Dec 2026.");
+    expect(reopenNote("  retitled  ", "7 Dec 2026")).toBe("retitled Problem came back in the scan of 7 Dec 2026.");
+    expect(reopenNote("x".repeat(600), "7 Dec 2026").length).toBeLessThanOrEqual(500);
   });
 });

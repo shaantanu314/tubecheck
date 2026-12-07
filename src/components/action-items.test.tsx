@@ -35,6 +35,14 @@ describe("<ActionItems />", () => {
     expect(screen.getAllByRole("link", { name: /Top 10 facts/ })[0]).toHaveAttribute("href", "https://www.youtube.com/watch?v=vid00000001");
   });
 
+  it("marks an item that a later scan verified as done (verified), with the scan date", () => {
+    render(
+      <ActionItems items={[item({ status: "done", verifiedAt: "2026-12-06T10:00:00.000Z" }), item({ id: "64b7f0c2a1d3e4f5a6b7c8d2", key: "plan:y", title: "By hand", status: "done" })]} looksFixed={[]} videoTitles={titles} onChange={() => {}} />,
+    );
+    expect(screen.getAllByText(/Done \(verified\)/)).toHaveLength(1);
+    expect(screen.getByText("Done (verified): gone in the scan of 6 Dec 2026")).toBeInTheDocument();
+  });
+
   it("saves a status change with PATCH and reports it", async () => {
     const saved = item({ status: "done" });
     const f = vi.fn(async () => jsonRes({ item: saved }));

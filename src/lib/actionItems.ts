@@ -42,6 +42,11 @@ export type ActionItem = Omit<DerivedItem, "signals"> & {
   channelId: string;
   status: ActionStatus;
   note: string;
+  /**
+   * Set when a later scan showed the problem gone and Tube Check marked the item done itself ("done, verified"): the
+   * date of that scan. Cleared as soon as the user changes the status, so it only ever describes an automatic check.
+   */
+  verifiedAt?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -105,30 +110,72 @@ export function deriveActionItems(result: RiskResult, uploads: readonly Pick<Upl
   return [...items.values()];
 }
 
+export type ProblemState = "cleared" | "present" | "unknown";
+
 /**
- * To do items whose problem no longer shows up in the latest scan: "looks fixed, confirm". Never changes anything.
- * Judged on the raw latest result, not on which items that scan happens to derive (a video that is still risky but fell
- * out of the top 15 is NOT fixed):
- * - a video item is flagged only when that video is in the latest scan and none of the item's signals fire on it;
- * - a plan item only when that signal fired on no video at all (videosFired is 0);
- * - anything the latest scan doesn't cover (a video no longer in the uploads, an unknown signal) is left alone.
+ * Does the item's problem show up in this scan? Judged on the raw result, not on which items the scan happens to derive
+ * (a video that is still risky but fell out of the top 15 still has its problem):
+ * - a video item is `present` while any of its signals fires on that video, and `cleared` only when the video is in the
+ *   scan, none of its signals fire and each of them had data to check;
+ * - a plan item is `cleared` only when its signal had data (videosChecked > 0) and fired on no video, `present` while it
+ *   fires on any;
+ * - anything the scan can't answer (a video no longer in the uploads, an unknown signal, a signal whose input, such as
+ *   captions, this scan didn't have) is `unknown` and never counts as fixed.
  */
+export function problemState(item: Pick<ActionItem, "key" | "signal" | "signals">, result: RiskResult): ProblemState {
+  if (typeof item.key !== "string") return "unknown";
+  if (item.key.startsWith("video:")) {
+    const video = result.videos.find((v) => v.videoId === item.key.slice("video:".length));
+    if (!video) return "unknown";
+    const mine = item.signals && item.signals.length > 0 ? item.signals : [item.signal];
+    if (video.reasons.some((r) => mine.includes(r.signal))) return "present";
+    const noData = mine.some((s) => video.breakdown?.find((b) => b.signal === s)?.status === "no-data");
+    return noData ? "unknown" : "cleared";
+  }
+  if (item.key.startsWith("plan:")) {
+    const row = result.summary.signalBreakdown.find((s) => s.signal === item.signal);
+    if (!row) return "unknown";
+    if (row.videosFired > 0) return "present";
+    return row.videosChecked > 0 ? "cleared" : "unknown";
+  }
+  return "unknown";
+}
+
+/** To do items whose problem no longer shows up in the latest scan: "looks fixed, confirm". Never changes anything. */
 export function looksFixedKeys(items: readonly Pick<ActionItem, "key" | "status" | "signal" | "signals">[], latest: RiskResult): Set<string> {
-  const videos = new Map(latest.videos.map((v) => [v.videoId, v]));
-  const fired = new Map(latest.summary.signalBreakdown.map((s) => [s.signal, s.videosFired]));
   const flagged = new Set<string>();
   for (const item of items) {
-    if (item.status !== "todo") continue;
-    if (item.key.startsWith("video:")) {
-      const video = videos.get(item.key.slice("video:".length));
-      if (!video) continue;
-      const mine = item.signals && item.signals.length > 0 ? item.signals : [item.signal];
-      if (!video.reasons.some((r) => mine.includes(r.signal))) flagged.add(item.key);
-    } else if (item.key.startsWith("plan:")) {
-      if (fired.get(item.signal) === 0) flagged.add(item.key);
-    }
+    if (item.status === "todo" && problemState(item, latest) === "cleared") flagged.add(item.key);
   }
   return flagged;
+}
+
+/**
+ * What a new scan settles on its own, by item key:
+ * - `verify`: to do items whose problem cleared become `done` (verified), stamped with the scan date;
+ * - `reopen`: items Tube Check itself verified earlier (`verifiedAt` set, still `done`) whose problem is back become
+ *   `to do` again, with a note.
+ * Items the user closed themselves (done without verification, won't fix) are never touched, and neither is anything
+ * the scan can't judge.
+ */
+export function verifyActionItems(
+  items: readonly Pick<ActionItem, "key" | "status" | "signal" | "signals" | "verifiedAt">[],
+  latest: RiskResult,
+): { verify: string[]; reopen: string[] } {
+  const verify: string[] = [];
+  const reopen: string[] = [];
+  for (const item of items) {
+    const state = problemState(item, latest);
+    if (item.status === "todo" && state === "cleared") verify.push(item.key);
+    else if (item.status === "done" && item.verifiedAt && state === "present") reopen.push(item.key);
+  }
+  return { verify, reopen };
+}
+
+/** The note added when a verified item's problem comes back, e.g. "Came back in the scan of 7 Dec 2026." */
+export function reopenNote(existing: string, scanDate: string): string {
+  const added = `Problem came back in the scan of ${scanDate}.`;
+  return cut([existing.trim(), added].filter(Boolean).join(" "), ACTION_LIMITS.noteChars);
 }
 
 export type ImpactBand = "high" | "medium" | "low";
