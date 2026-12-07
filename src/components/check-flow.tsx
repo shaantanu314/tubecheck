@@ -3,6 +3,7 @@
 import { useCallback, useId, useRef, useState, type FormEvent } from "react";
 import { CaptionDropzone } from "@/components/caption-dropzone";
 import { DeepAuditPanel } from "@/components/deep-audit-panel";
+import { NextVideoCheck } from "@/components/next-video-check";
 import { OwnedTranscripts } from "@/components/owned-transcripts";
 import { OwnedWatchTime } from "@/components/owned-watch-time";
 import { ReportView } from "@/components/report-view";
@@ -52,12 +53,19 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
   const [studio, setStudio] = useState<StudioMetrics[]>([]);
   const [analytics, setAnalytics] = useState<StudioMetrics[]>([]);
   const [captionTexts, setCaptionTexts] = useState<Record<string, string>>({});
+  const [fullTexts, setFullTexts] = useState<Record<string, string>>({});
   const [fetchedTranscripts, setFetchedTranscripts] = useState<TranscriptItem[]>([]);
   const [sources, setSources] = useState<Record<string, TranscriptSource>>({});
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [deepAudit, setDeepAudit] = useState<string[]>([]);
   const [reportKey, setReportKey] = useState(0);
-  const [report, setReport] = useState<{ result: RiskResult; uploads: Upload[]; title: string } | null>(null);
+  const [report, setReport] = useState<{
+    result: RiskResult;
+    uploads: Upload[];
+    title: string;
+    studio: StudioMetrics[];
+    studioSource: "csv" | "analytics";
+  } | null>(null);
   const requestId = useRef(0);
   const inputId = useId();
   const errorId = useId();
@@ -68,6 +76,7 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
     setReport(null);
   }, []);
   const onCaptionTexts = useCallback((t: Record<string, string>) => setCaptionTexts(t), []);
+  const onFullTexts = useCallback((t: Record<string, string>) => setFullTexts(t), []);
   const onFetchedTranscripts = useCallback((items: TranscriptItem[]) => {
     setFetchedTranscripts(items);
     setReport(null);
@@ -118,6 +127,7 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
       setLookup(body);
       setCaptions([]);
       setCaptionTexts({});
+      setFullTexts({});
       setFetchedTranscripts([]);
       setSources({});
       setStudio([]);
@@ -145,6 +155,8 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
       }),
       uploads: lookup.uploads,
       title: lookup.channel.title,
+      studio: useCsv ? studio : analytics,
+      studioSource: useCsv ? "csv" : "analytics",
     });
   }
 
@@ -214,6 +226,7 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
             uploads={lookup.uploads}
             onMetrics={onCaptions}
             onTexts={onCaptionTexts}
+            onFullTexts={onFullTexts}
             fetched={fetchedTranscripts}
             onSources={setSources}
           />
@@ -236,6 +249,17 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
               result={report.result}
               captionTexts={captionTexts}
               deepAudit={{ channelId: lookup.channel.channelId, selected: deepAudit }}
+            />
+          )}
+          {report && (
+            <NextVideoCheck
+              key={`next-video-${reportKey}`}
+              scan={{
+                uploads: report.uploads,
+                transcripts: fullTexts,
+                studio: report.studio,
+                studioSource: report.studioSource,
+              }}
             />
           )}
           {report && <SaveScan channelId={lookup.channel.channelId} report={report} deepAudit={deepAudit} />}

@@ -121,6 +121,7 @@ describe("CheckFlow", () => {
     expect(await screen.findByRole("heading", { name: "Report for Fixture Channel" })).toBeInTheDocument();
     expect(await screen.findByText(/Inputs used: public upload data, caption files, Studio export/)).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "Ranked videos" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Check your next video" })).toBeInTheDocument();
     expect(screen.getByText(/Not affiliated with YouTube; not a monetization decision/)).toBeInTheDocument();
 
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/sign-in?next=%2Fcheck");

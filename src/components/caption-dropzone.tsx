@@ -43,6 +43,7 @@ export function CaptionDropzone({
   uploads,
   onMetrics,
   onTexts,
+  onFullTexts,
   fetched,
   onSources,
 }: {
@@ -52,6 +53,8 @@ export function CaptionDropzone({
   onMetrics?: (metrics: CaptionMetrics[]) => void;
   /** Called with a short excerpt of each matched video's captions, kept in memory for the optional AI analysis. */
   onTexts?: (texts: Record<string, string>) => void;
+  /** Called with each matched video's full transcript text, kept in memory for the in-browser "Check your next video" panel. */
+  onFullTexts?: (texts: Record<string, string>) => void;
   /** Transcripts fetched from YouTube for connected channels. A file matched to the same video takes priority. */
   fetched?: readonly TranscriptItem[];
   /** Called with where each video's transcript comes from ("uploaded" or "auto") whenever that changes. */
@@ -120,6 +123,12 @@ export function CaptionDropzone({
   useEffect(() => {
     onTexts?.(texts);
   }, [texts, onTexts]);
+
+  const fullTexts = useMemo(() => deriveCaptionTexts(merged.items, Number.MAX_SAFE_INTEGER), [merged.items]);
+
+  useEffect(() => {
+    onFullTexts?.(fullTexts);
+  }, [fullTexts, onFullTexts]);
 
   const matched = entries.filter((e) => e.captions && e.videoId).length;
   const usable = entries.filter((e) => e.captions).length;
