@@ -32,6 +32,60 @@ export const YPP_RULES = {
   notice: "Based on YouTube's published rules and creator reports. Not affiliated with YouTube. Not a guarantee of approval.",
 } as const;
 
+/**
+ * What YouTube's emails to channels already in the Partner Program say, as data for `decodeEmail`. Day counts and
+ * phrases are what YouTube's help page and creator reports said on `lastVerified`; change them here and nowhere else.
+ */
+export const EMAIL_RULES = {
+  lastVerified: "2026-12-07",
+  sources: [
+    { label: "YouTube Help: appeal a YPP suspension", url: "https://support.google.com/youtube/answer/9564590?hl=en" },
+    { label: "YouTube Help: monetization policies", url: "https://support.google.com/youtube/answer/1311392?hl=en" },
+  ],
+  /** Scheduled suspension: appeal inside this many days before the suspension date; a rejected appeal can't be repeated. */
+  scheduledAppealDays: 7,
+  /** Fewer days than this left on a scheduled suspension is shown as urgent, at the top. */
+  urgentDaysLeft: 3,
+  /** Suspension: days to appeal, days a decision usually takes, and days to wait before reapplying. */
+  suspendedAppealDays: 21,
+  decisionDays: 14,
+  reapplyDays: 90,
+  /**
+   * Lowercase phrases that identify the email type. Checked in this order: the first type with a match wins, so a
+   * "scheduled suspension" email that also says "appeal" is not read as an application rejection. Warnings such as
+   * "you cannot submit another appeal" are NOT appeal-rejected phrases: a scheduled-suspension email says them too.
+   */
+  typePhrases: {
+    "appeal-rejected": ["appeal was rejected", "appeal has been rejected", "rejected your appeal", "appeal was denied", "appeal has been denied", "appeal was unsuccessful", "unable to approve your appeal"],
+    "scheduled-suspension": ["scheduled for suspension", "scheduled to be suspended", "scheduled suspension", "will be suspended", "suspension is scheduled", "will suspend your channel", "scheduled to suspend"],
+    suspended: ["has been suspended", "was suspended", "have suspended", "channel is suspended", "suspended from the youtube partner program", "suspension from the youtube partner program", "your suspension"],
+    "application-rejected": ["application was rejected", "application has been rejected", "rejected your application", "not approved", "not eligible", "unable to approve", "not accepted into the youtube partner program", "didn't meet", "did not meet", "ypp application", "partner program application"],
+  },
+  /** Lowercase phrases for each policy bucket (ids match `POLICY_BUCKETS` on /policy). "Inauthentic" is YouTube's umbrella name that now covers repetitive and mass-produced content. */
+  bucketPhrases: {
+    "generic-repetitive": ["generic or repetitive", "generic and repetitive", "repetitive content", "repetitious", "mass-produced", "mass produced", "low-value", "low value", "inauthentic", "minimal variation"],
+    reused: ["reused content", "re-used content", "reused", "duplicative", "scraped content"],
+    "off-putting": ["unsatisfying", "off-putting", "off putting"],
+    "ai-persona": ["ai persona", "ai-generated persona", "ai personas", "ai-generated personas"],
+  },
+} as const;
+
+export type EmailType = keyof typeof EMAIL_RULES.typePhrases;
+export type EmailBucketId = keyof typeof EMAIL_RULES.bucketPhrases;
+export const EMAIL_TYPES = Object.keys(EMAIL_RULES.typePhrases) as EmailType[];
+export const EMAIL_TYPE_LABEL: Record<EmailType, string> = {
+  "application-rejected": "Application rejected",
+  "scheduled-suspension": "Scheduled suspension",
+  suspended: "Suspended",
+  "appeal-rejected": "Appeal rejected",
+};
+export const EMAIL_BUCKET_LABEL: Record<EmailBucketId, string> = {
+  "generic-repetitive": "Generic or repetitive content",
+  reused: "Reused content",
+  "off-putting": "Unsatisfying or off-putting content",
+  "ai-persona": "AI personas related to sensitive topics",
+};
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Midnight UTC of a "YYYY-MM-DD" string; `null` when it isn't a real calendar date. */
@@ -251,12 +305,151 @@ export function rejectionDates(input: RejectionInput, today: Date = new Date()):
 }
 
 // ---------------------------------------------------------------------------
+// Decode a YouTube email
+// ---------------------------------------------------------------------------
+
+export type EmailDecode =
+  | { ok: false; error: string }
+  | {
+      ok: true;
+      /** `null` when no phrase for an email type matched. */
+      type: EmailType | null;
+      buckets: EmailBucketId[];
+      /** The phrases that matched, as written in the rules (not the email's text). */
+      matched: string[];
+      /** Neither an email type nor a bucket was recognised. */
+      noMatch: boolean;
+      /** The deadline that applies; `null` when none can be worked out. */
+      deadline: { label: string; by: string; daysLeft: number } | null;
+      /** True only for a scheduled suspension with fewer than `urgentDaysLeft` days left. */
+      urgent: boolean;
+      /** `null` when the email type is unknown. */
+      canAppealAgain: boolean | null;
+      /** Earliest day to reapply ("YYYY-MM-DD"); `null` when it can't be worked out. */
+      reapplyOn: string | null;
+      whatToDo: string;
+    };
+
+function findPhrases(text: string, phrases: readonly string[]): string[] {
+  return phrases.filter((p) => text.includes(p));
+}
+
+/**
+ * Reads the text of a YouTube email (it stays in the browser) and works out which kind of email it is, which policy
+ * bucket(s) it quotes, the deadline that applies and the earliest reapply date. `emailDate` is the day the email
+ * arrived ("YYYY-MM-DD"); `today` is passed in so results are the same in tests and on screen. An estimate, never a promise.
+ */
+export function decodeEmail(text: string, emailDate: string, today: Date = new Date()): EmailDecode {
+  const sent = parseIsoDate(emailDate);
+  if (sent === null) return { ok: false, error: "Enter the date of the email as a real date." };
+  if (!Number.isFinite(today.getTime())) return { ok: false, error: "Today's date isn't available." };
+  const now = startOfDay(today);
+  if (sent > now) return { ok: false, error: "That date is in the future. Enter the date the email arrived." };
+
+  const lower = text.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
+  const matched: string[] = [];
+
+  let type: EmailType | null = null;
+  for (const t of EMAIL_TYPES) {
+    const hits = findPhrases(lower, EMAIL_RULES.typePhrases[t]);
+    if (hits.length > 0) {
+      type = t;
+      matched.push(...hits);
+      break;
+    }
+  }
+  const buckets: EmailBucketId[] = [];
+  for (const id of Object.keys(EMAIL_RULES.bucketPhrases) as EmailBucketId[]) {
+    const hits = findPhrases(lower, EMAIL_RULES.bucketPhrases[id]);
+    if (hits.length > 0) {
+      buckets.push(id);
+      matched.push(...hits);
+    }
+  }
+
+  const E = EMAIL_RULES;
+  const daysLeftFor = (days: number) => Math.round((addDays(sent, days) - now) / DAY_MS);
+  const left = (n: number) => (n < 0 ? "that window has passed" : n === 0 ? "today is the last day" : `${n} day${n === 1 ? "" : "s"} left`);
+  let deadline: { label: string; by: string; daysLeft: number } | null = null;
+  let canAppealAgain: boolean | null = null;
+  let reapplyOn: string | null = null;
+  let whatToDo = "";
+
+  if (type === "scheduled-suspension") {
+    const daysLeft = daysLeftFor(E.scheduledAppealDays);
+    deadline = { label: "Appeal before the suspension", by: isoDay(addDays(sent, E.scheduledAppealDays)), daysLeft };
+    canAppealAgain = false;
+    whatToDo =
+      `You have ${E.scheduledAppealDays} days from the email to appeal before the suspension (${left(daysLeft)}). If that appeal is rejected you can't appeal again, ` +
+      `so send one appeal that fixes or explains what the review flagged. The exact suspension date is in your email.`;
+  } else if (type === "suspended") {
+    const daysLeft = daysLeftFor(E.suspendedAppealDays);
+    deadline = { label: "Appeal the suspension", by: isoDay(addDays(sent, E.suspendedAppealDays)), daysLeft };
+    canAppealAgain = true;
+    reapplyOn = isoDay(addDays(sent, E.reapplyDays));
+    whatToDo =
+      `Appeal within ${E.suspendedAppealDays} days of the email (${left(daysLeft)}); decisions take up to ${E.decisionDays} days. ` +
+      `Otherwise fix what the review flagged and reapply ${E.reapplyDays} days after the email, on ${formatDay(reapplyOn)}.`;
+  } else if (type === "appeal-rejected") {
+    canAppealAgain = false;
+    reapplyOn = isoDay(addDays(sent, E.reapplyDays));
+    whatToDo = `An appeal can't be repeated. Fix what the review flagged, then reapply ${E.reapplyDays} days after the email, on ${formatDay(reapplyOn)}.`;
+  } else if (type === "application-rejected") {
+    const r = rejectionDates({ type: "other", first: true, appealRejected: false, emailDate }, today);
+    if (r.ok && r.appealBy) {
+      deadline = { label: "Appeal the rejection", by: r.appealBy, daysLeft: r.appealDaysLeft ?? 0 };
+      canAppealAgain = true;
+      reapplyOn = r.reapplyOn;
+      whatToDo = `Appeal by ${formatDay(r.appealBy)} (${left(r.appealDaysLeft ?? 0)}) if you think the review was wrong. Otherwise fix what it flagged and reapply on ${formatDay(r.reapplyOn)} (${r.reapplyDays} days after the email; ${E.reapplyDays} days if this isn't your first rejection).`;
+    }
+  } else if (buckets.length > 0) {
+    whatToDo = "This email quotes a policy reason, but we couldn't tell which kind of email it is. Use the dates in your email, or the form below.";
+  } else {
+    whatToDo = "We couldn't match this email to a known type or reason. Use the form below with the dates in your email.";
+  }
+
+  return {
+    ok: true,
+    type,
+    buckets,
+    matched,
+    noMatch: type === null && buckets.length === 0,
+    deadline,
+    urgent: type === "scheduled-suspension" && deadline !== null && deadline.daysLeft >= 0 && deadline.daysLeft < E.urgentDaysLeft,
+    canAppealAgain,
+    reapplyOn,
+    whatToDo,
+  };
+}
+
+/** The decoded email as Markdown. The email text itself is never included. */
+export function emailMarkdown(d: EmailDecode, emailDate: string): string[] {
+  if (!d.ok) return ["### My YouTube email", "", d.error];
+  const out = ["### My YouTube email", ""];
+  if (d.noMatch) return [...out, "Not recognised: use the dates in the email.", ""];
+  if (d.urgent) out.push("**Urgent: less than 3 days left to appeal.**");
+  out.push(`- Type: ${d.type ? EMAIL_TYPE_LABEL[d.type] : "not recognised"}; email dated ${formatDay(emailDate)}`);
+  if (d.buckets.length > 0) out.push(`- Policy: ${d.buckets.map((b) => EMAIL_BUCKET_LABEL[b]).join(", ")}`);
+  if (d.deadline) out.push(`- ${d.deadline.label}: by ${formatDay(d.deadline.by)}`);
+  if (d.canAppealAgain !== null) out.push(`- Another appeal possible: ${d.canAppealAgain ? "yes" : "no"}`);
+  if (d.reapplyOn) out.push(`- Earliest reapply date: ${formatDay(d.reapplyOn)}`);
+  out.push(`- What to do now: ${d.whatToDo}`, "");
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Copy as Markdown
 // ---------------------------------------------------------------------------
 
 /** The card's content as Markdown, with every date written out. Sections with nothing entered are left out. */
-export function yppMarkdown(args: { inputs: YppInputs; rejection: RejectionInput | null; today: Date }): string {
-  const { inputs, rejection, today } = args;
+export function yppMarkdown(args: {
+  inputs: YppInputs;
+  rejection: RejectionInput | null;
+  today: Date;
+  /** A decoded YouTube email and the date it was decoded for. */
+  email?: { decode: EmailDecode; emailDate: string } | null;
+}): string {
+  const { inputs, rejection, today, email } = args;
   const lines: string[] = ["## Where you stand (YouTube Partner Program)", "", `As of ${formatDay(isoDay(today))}.`, ""];
   const gaps = gapLines(inputs, today);
   const g = thresholdGap(inputs, today);
@@ -288,6 +481,7 @@ export function yppMarkdown(args: { inputs: YppInputs; rejection: RejectionInput
       if (r.note) lines.push(`- Note: ${r.note}`);
     }
   }
+  if (email) lines.push("", ...emailMarkdown(email.decode, email.emailDate));
   lines.push("", `Rules last verified ${formatDay(YPP_RULES.lastVerified)}. ${YPP_RULES.notice}`, "");
   return lines.join("\n");
 }

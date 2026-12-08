@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { CheckFlow } from "@/components/check-flow";
+import { EmailDecoder } from "@/components/email-decoder";
 import { channelIdSchema } from "@/lib/scanTypes";
 
 export const metadata = { title: "Check your channel — Tube Check" };
@@ -27,6 +28,7 @@ export default function CheckPage(props: Props) {
         </Link>
         .
       </p>
+      <EmailDecoder />
       <Suspense fallback={<p className="text-muted">Loading…</p>}>
         <Flow {...props} />
       </Suspense>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import { EmailDecoder, type DecodedEmail } from "@/components/email-decoder";
 import { useToday } from "@/lib/useToday";
 import {
   formatDay,
@@ -69,6 +70,7 @@ export function YppStanding({ studioWatchHours }: { /** Total watch hours from t
   const [appealRejected, setAppealRejected] = useState(false);
   const [emailDate, setEmailDate] = useState("");
   const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle");
+  const [email, setEmail] = useState<DecodedEmail | null>(null);
 
   const num = (raw: string) => {
     const p = parseCount(raw);
@@ -89,7 +91,7 @@ export function YppStanding({ studioWatchHours }: { /** Total watch hours from t
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(yppMarkdown({ inputs, rejection, today: date as Date }));
+      await navigator.clipboard.writeText(yppMarkdown({ inputs, rejection, today: date as Date, email }));
       setCopied("done");
     } catch {
       setCopied("failed");
@@ -132,6 +134,8 @@ export function YppStanding({ studioWatchHours }: { /** Total watch hours from t
           </p>
         ) : null}
       </div>
+
+      <EmailDecoder embedded onResult={setEmail} />
 
       <fieldset className="flex flex-col gap-3 rounded-xl border border-border p-3">
         <legend className="px-1 text-sm font-semibold">My rejection</legend>

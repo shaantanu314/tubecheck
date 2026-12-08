@@ -188,3 +188,140 @@ describe("yppMarkdown", () => {
     expect(bad).toContain("Enter the date of the email as a real date.");
   });
 });
+
+// ---------------------------------------------------------------------------
+// decodeEmail
+// ---------------------------------------------------------------------------
+
+import { decodeEmail, EMAIL_BUCKET_LABEL, EMAIL_RULES, EMAIL_TYPES, emailMarkdown, yppMarkdown as md } from "./yppRules";
+
+describe("EMAIL_RULES", () => {
+  it("has sources and a lastVerified date, and only lowercase phrases", () => {
+    expect(EMAIL_RULES.lastVerified).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(EMAIL_RULES.sources.every((s) => s.url.startsWith("https://"))).toBe(true);
+    const all = [...Object.values(EMAIL_RULES.typePhrases), ...Object.values(EMAIL_RULES.bucketPhrases)].flat();
+    expect(all.every((p) => p === p.toLowerCase())).toBe(true);
+    expect(EMAIL_TYPES).toHaveLength(4);
+  });
+});
+
+describe("decodeEmail", () => {
+  const TODAY = new Date("2026-12-10T15:00:00Z");
+
+  it("decodes a scheduled suspension and marks it urgent with fewer than 3 days left", () => {
+    const text = "Your channel is scheduled for suspension from the YouTube Partner Program because of reused content.";
+    const d = decodeEmail(text, "2026-12-05", TODAY);
+    if (!d.ok) throw new Error("expected ok");
+    expect(d.type).toBe("scheduled-suspension");
+    expect(d.buckets).toEqual(["reused"]);
+    expect(d.deadline).toEqual({ label: "Appeal before the suspension", by: "2026-12-12", daysLeft: 2 });
+    expect(d.urgent).toBe(true);
+    expect(d.canAppealAgain).toBe(false);
+    expect(d.whatToDo).toMatch(/can't appeal again/);
+    // 3 days left is not yet urgent.
+    const later = decodeEmail(text, "2026-12-06", TODAY);
+    expect(later.ok && later.deadline?.daysLeft).toBe(3);
+    expect(later.ok && later.urgent).toBe(false);
+  });
+
+  it("keeps a scheduled suspension that warns about a rejected appeal as a scheduled suspension", () => {
+    const text =
+      "Your channel is scheduled for suspension from the YouTube Partner Program for reused content. You can appeal within 7 days before the suspension. " +
+      "If your appeal is rejected, you cannot submit another appeal. You can't submit another appeal after a rejection.";
+    const d = decodeEmail(text, "2026-12-09", TODAY);
+    if (!d.ok) throw new Error("expected ok");
+    expect(d.type).toBe("scheduled-suspension");
+    expect(d.deadline).toEqual({ label: "Appeal before the suspension", by: "2026-12-16", daysLeft: 6 });
+    expect(d.buckets).toEqual(["reused"]);
+    expect(d.reapplyOn).toBeNull();
+    // Just under the threshold it is still urgent, from the same sample.
+    const urgent = decodeEmail(text, "2026-12-05", TODAY);
+    expect(urgent.ok && urgent.type).toBe("scheduled-suspension");
+    expect(urgent.ok && urgent.urgent).toBe(true);
+  });
+
+  it("decodes a suspension: 21 days to appeal, 90 to reapply", () => {
+    const d = decodeEmail("Your channel has been suspended from the YouTube Partner Program. Reason: Inauthentic content: mass-produced videos.", "2026-12-01", TODAY);
+    if (!d.ok) throw new Error("expected ok");
+    expect(d.type).toBe("suspended");
+    expect(d.buckets).toEqual(["generic-repetitive"]);
+    expect(d.deadline).toEqual({ label: "Appeal the suspension", by: "2026-12-22", daysLeft: 12 });
+    expect(d.canAppealAgain).toBe(true);
+    expect(d.reapplyOn).toBe("2027-03-01");
+    expect(d.urgent).toBe(false);
+  });
+
+  it("decodes a rejected appeal: no second appeal, reapply 90 days later", () => {
+    const d = decodeEmail("We reviewed your appeal. Your appeal was rejected. Unsatisfying or off-putting content.", "2026-12-08", TODAY);
+    if (!d.ok) throw new Error("expected ok");
+    expect(d.type).toBe("appeal-rejected");
+    expect(d.buckets).toEqual(["off-putting"]);
+    expect(d.deadline).toBeNull();
+    expect(d.canAppealAgain).toBe(false);
+    expect(d.reapplyOn).toBe("2027-03-08");
+  });
+
+  it("decodes a rejected application using the 21-day appeal and 30-day reapply windows", () => {
+    const d = decodeEmail("Your YPP application was rejected. AI personas related to sensitive topics.", "2026-12-04", TODAY);
+    if (!d.ok) throw new Error("expected ok");
+    expect(d.type).toBe("application-rejected");
+    expect(d.buckets).toEqual(["ai-persona"]);
+    expect(d.deadline?.by).toBe("2026-12-25");
+    expect(d.reapplyOn).toBe("2027-01-03");
+    expect(d.canAppealAgain).toBe(true);
+  });
+
+  it("reads curly apostrophes and mixed case, and can find several buckets", () => {
+    const d = decodeEmail("YOUR APPEAL WAS DENIED. Generic or repetitive content and Reused content", "2026-12-08", TODAY);
+    if (!d.ok) throw new Error("expected ok");
+    expect(d.type).toBe("appeal-rejected");
+    expect(d.buckets).toEqual(["generic-repetitive", "reused"]);
+    const e = decodeEmail("Your channel didn’t meet the Partner Program requirements.", "2026-12-08", TODAY);
+    expect(e.ok && e.type).toBe("application-rejected");
+  });
+
+  it("says so when nothing matches, so the manual form is the fallback", () => {
+    const d = decodeEmail("Thanks for being a creator. Here are tips for growing your channel.", "2026-12-08", TODAY);
+    if (!d.ok) throw new Error("expected ok");
+    expect(d.noMatch).toBe(true);
+    expect(d.type).toBeNull();
+    expect(d.deadline).toBeNull();
+    expect(d.whatToDo).toMatch(/couldn't match/);
+    expect(emailMarkdown(d, "2026-12-08").join("\n")).toMatch(/Not recognised/);
+  });
+
+  it("keeps a recognised reason even when the email type is unclear", () => {
+    const d = decodeEmail("There is an issue with reused content on your channel.", "2026-12-08", TODAY);
+    if (!d.ok) throw new Error("expected ok");
+    expect(d.noMatch).toBe(false);
+    expect(d.type).toBeNull();
+    expect(d.buckets).toEqual(["reused"]);
+  });
+
+  it("rejects an email date in the future or not a real date", () => {
+    const f = decodeEmail("Your channel has been suspended.", "2026-12-11", TODAY);
+    expect(f.ok).toBe(false);
+    expect(!f.ok && f.error).toMatch(/in the future/);
+    const bad = decodeEmail("Your channel has been suspended.", "2026-02-31", TODAY);
+    expect(!bad.ok && bad.error).toMatch(/real date/);
+  });
+
+  it("reports a passed window with negative days left, never urgent", () => {
+    const d = decodeEmail("scheduled for suspension", "2026-11-01", TODAY);
+    if (!d.ok) throw new Error("expected ok");
+    expect(d.deadline?.daysLeft).toBeLessThan(0);
+    expect(d.urgent).toBe(false);
+    expect(d.whatToDo).toMatch(/that window has passed/);
+  });
+
+  it("goes into the Copy as Markdown text, without the email's own words", () => {
+    const text = "Your channel has been suspended: reused content. SECRET-LINE";
+    const decode = decodeEmail(text, "2026-12-01", TODAY);
+    const out = md({ inputs: { subscribers: null, watchHours: null, shortsViews: null }, rejection: null, today: TODAY, email: { decode, emailDate: "2026-12-01" } });
+    expect(out).toContain("### My YouTube email");
+    expect(out).toContain("Type: Suspended");
+    expect(out).toContain(EMAIL_BUCKET_LABEL.reused);
+    expect(out).toContain("22 Dec 2026");
+    expect(out).not.toContain("SECRET-LINE");
+  });
+});
