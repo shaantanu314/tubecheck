@@ -41,6 +41,7 @@ const LABELS: Record<SignalId, string> = {
   transcriptDuplicate: "Repeated script",
   lowNarration: "Low narration",
   uploadBurst: "Upload burst",
+  aiPersonaSensitive: "AI persona on sensitive topics",
 };
 
 /** Only the title-template signal had data; it added `points` of the possible 100. */

@@ -30,6 +30,8 @@ export type DraftScan = {
   transcripts: Readonly<Record<string, string>>;
   studio?: readonly StudioMetrics[];
   studioSource?: "csv" | "analytics";
+  /** The /check checkbox: the creator says the videos use an AI voice, avatar or host. */
+  aiHost?: boolean;
 };
 
 export type Closest = { videoId: string; title: string; similarity: number };
@@ -120,6 +122,7 @@ export function projectDraft(scan: DraftScan, draft: DraftInput): DraftProjectio
     captions: metricsFor(scan.transcripts, uploads),
     studio: scan.studio,
     studioSource: scan.studioSource,
+    ...(scan.aiHost ? { aiHost: true } : {}),
   });
   const projectedTexts = hasScript ? { ...scan.transcripts, [DRAFT_VIDEO_ID]: script.text } : scan.transcripts;
   const projected = hasInput
@@ -128,6 +131,7 @@ export function projectDraft(scan: DraftScan, draft: DraftInput): DraftProjectio
         captions: metricsFor(projectedTexts, withDraft),
         studio: scan.studio,
         studioSource: scan.studioSource,
+        ...(scan.aiHost ? { aiHost: true } : {}),
       })
     : current;
 

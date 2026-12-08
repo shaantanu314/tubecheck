@@ -193,7 +193,7 @@ describe("scoreChannel", () => {
 
   it("exposes every weight in one config object", () => {
     expect(Object.keys(RISK_CONFIG.weights).sort()).toEqual(
-      ["descriptionBoilerplate", "durationUniformity", "lowNarration", "titleTemplate", "transcriptDuplicate", "uploadBurst"],
+      ["aiPersonaSensitive", "descriptionBoilerplate", "durationUniformity", "lowNarration", "titleTemplate", "transcriptDuplicate", "uploadBurst"],
     );
   });
 });

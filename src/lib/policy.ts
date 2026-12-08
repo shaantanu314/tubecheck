@@ -103,7 +103,7 @@ export const POLICY_BUCKETS: readonly PolicyBucket[] = [
     allowed: [],
     source: POLICY_SOURCE,
     lastVerified: "2026-12-07",
-    signals: [],
+    signals: ["aiPersonaSensitive"],
     checkYourself: [
       "Whether any presenter or voice is AI-made and presented as an expert on health, law, money or politics.",
     ],

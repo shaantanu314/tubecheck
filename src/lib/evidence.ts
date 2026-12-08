@@ -63,6 +63,18 @@ export type Evidence =
       /** First and last upload of the window (ISO dates, YYYY-MM-DD). */
       from: string;
       to: string;
+    }
+  | {
+      signal: "aiPersonaSensitive";
+      /** Sensitive topics found in this video's title and description, with the first matching word or phrase. */
+      topics: { topic: "health" | "finance" | "legal" | "politics"; term: string }[];
+      /** Where we learned about the AI host: the creator's checkbox, or this video's own text. */
+      aiHost: "checkbox" | "description";
+      /** The marker found in this video's text, when there is one (e.g. "AI voice"). */
+      marker: string | null;
+      /** Videos on the channel that touch sensitive topics (including this one) and the channel's video count. */
+      sensitiveVideos: number;
+      total: number;
     };
 
 // ---------------------------------------------------------------------------
@@ -152,6 +164,11 @@ export function messageFor(e: Evidence): string {
       const named = e.others.slice(0, 3).map((x) => quote(x.title));
       return `This was one of ${e.count} videos uploaded within 24 hours (${span})${named.length ? `, along with ${joinList(named)}` : ""}.`;
     }
+    case "aiPersonaSensitive": {
+      const topics = joinList(e.topics.map((t) => `${t.topic} (${quote(t.term, 30)})`));
+      const host = e.aiHost === "checkbox" ? "you told us your videos use an AI voice, avatar or host" : `its text mentions ${quote(e.marker ?? "an AI host", 30)}`;
+      return `This video touches ${topics}, and ${host}. ${e.sensitiveVideos} of your ${e.total} videos are on sensitive topics.`;
+    }
   }
 }
 
@@ -188,6 +205,8 @@ export function fixFor(e: Evidence): string {
         ? `Spread these out: hold back the weakest of the ${e.count} (for example ${quote(first.title)}) and release them on other days, or unlist filler instead of publishing it in bulk.`
         : "Spread uploads out, and unlist or remove low-effort filler instead of publishing it in bulk.";
     }
+    case "aiPersonaSensitive":
+      return "YouTube does not monetize AI personas that give advice on health, money, law or politics. Have a real, named person present or review the advice, and cite your sources on screen and in the description.";
   }
 }
 
@@ -221,6 +240,12 @@ export function evidenceLines(e: Evidence): string[] {
       return [
         `${e.count} uploads between ${e.from} and ${e.to}`,
         ...e.others.map((x) => `${x.publishedAt.slice(0, 10)}: ${quote(x.title)}`),
+      ];
+    case "aiPersonaSensitive":
+      return [
+        ...e.topics.map((t) => `Sensitive topic: ${t.topic} (matched ${quote(t.term, 30)})`),
+        e.aiHost === "checkbox" ? "AI host: you said your videos use one" : `AI host: found ${quote(e.marker ?? "", 30)} in this video's text`,
+        `${e.sensitiveVideos} of ${e.total} videos touch sensitive topics`,
       ];
   }
 }

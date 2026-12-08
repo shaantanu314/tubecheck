@@ -15,6 +15,7 @@ const SIGNAL_LABEL: Record<SignalId, string> = {
   transcriptDuplicate: "Repeated scripts",
   lowNarration: "Low narration",
   uploadBurst: "Upload bursts",
+  aiPersonaSensitive: "AI personas on sensitive topics",
 };
 
 export default function PolicyPage() {

@@ -14,7 +14,7 @@ describe("/policy", () => {
     expect(screen.getAllByRole("heading", { name: "What Tube Check checks" })).toHaveLength(4);
     expect(screen.getAllByRole("heading", { name: /What we can.t check/ })).toHaveLength(4);
     expect(screen.getByRole("heading", { name: "What reviewers look at" })).toBeInTheDocument();
-    expect(screen.getAllByText(/Nothing yet. Tube Check does not check this one/)).toHaveLength(2);
+    expect(screen.getAllByText(/Nothing yet. Tube Check does not check this one/)).toHaveLength(1);
   });
 
   it("links to /check and carries the disclaimer", () => {

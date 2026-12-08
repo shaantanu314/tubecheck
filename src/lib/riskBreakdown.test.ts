@@ -11,6 +11,7 @@ const SIGNALS: SignalId[] = [
   "transcriptDuplicate",
   "lowNarration",
   "uploadBurst",
+  "aiPersonaSensitive",
 ];
 
 function upload(i: number, over: Partial<Upload> = {}): Upload {
@@ -121,7 +122,7 @@ const CASES: { name: string; run: () => ReturnType<typeof scoreChannel> }[] = [
 
 describe("per-video score breakdown", () => {
   for (const c of CASES) {
-    it(`lists all six signals once and sums to the score: ${c.name}`, () => {
+    it(`lists every signal once and sums to the score: ${c.name}`, () => {
       const { videos } = c.run();
       for (const v of videos) {
         expect(v.breakdown.map((b) => b.signal)).toEqual(SIGNALS);
@@ -298,7 +299,7 @@ describe("channel summary: levels, plan and avoid list", () => {
     const { summary } = scoreChannel({ uploads: [] });
     expect(summary.plan).toEqual([]);
     expect(summary.avoid).toEqual([]);
-    expect(summary.signalBreakdown).toHaveLength(6);
+    expect(summary.signalBreakdown).toHaveLength(7);
     expect(summary.scoreExplanation).toMatch(/all 0 videos/);
   });
 });

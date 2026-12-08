@@ -30,6 +30,6 @@ describe("policy buckets", () => {
   });
 
   it("claims to check only buckets that have signals", () => {
-    expect(checkedBuckets().map((b) => b.id)).toEqual(["generic-repetitive", "reused"]);
+    expect(checkedBuckets().map((b) => b.id)).toEqual(["generic-repetitive", "reused", "ai-persona"]);
   });
 });

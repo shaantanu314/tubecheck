@@ -59,6 +59,8 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
   const [sources, setSources] = useState<Record<string, TranscriptSource>>({});
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [deepAudit, setDeepAudit] = useState<string[]>([]);
+  const [aiHost, setAiHost] = useState(false);
+  const aiHostId = useId();
   const [reportKey, setReportKey] = useState(0);
   const [report, setReport] = useState<{
     result: RiskResult;
@@ -66,6 +68,7 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
     title: string;
     studio: StudioMetrics[];
     studioSource: "csv" | "analytics";
+    aiHost: boolean;
   } | null>(null);
   const requestId = useRef(0);
   const inputId = useId();
@@ -133,6 +136,7 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
       setSources({});
       setStudio([]);
       setAnalytics([]);
+      setAiHost(false);
       setReport(null);
       setStatus("loaded");
     } catch {
@@ -153,11 +157,14 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
         captions,
         studio: useCsv ? studio : analytics,
         studioSource: useCsv ? "csv" : "analytics",
+        // Only ever `true` or "not told": an unticked box doesn't tell us the videos have no AI host.
+        ...(aiHost ? { aiHost: true } : {}),
       }),
       uploads: lookup.uploads,
       title: lookup.channel.title,
       studio: useCsv ? studio : analytics,
       studioSource: useCsv ? "csv" : "analytics",
+      aiHost,
     });
   }
 
@@ -233,6 +240,22 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
           />
           <OwnedWatchTime channelId={lookup.channel.channelId} onMetrics={onAnalytics} overriddenByCsv={studio.length > 0} />
           <StudioImport uploads={lookup.uploads} onMetrics={onStudio} onTotalHours={setStudioHours} />
+          <div className="flex items-start gap-3">
+            <input
+              id={aiHostId}
+              type="checkbox"
+              checked={aiHost}
+              onChange={(e) => setAiHost(e.target.checked)}
+              className="mt-1 size-4 accent-primary"
+            />
+            <label htmlFor={aiHostId} className="flex flex-col text-sm">
+              <span className="font-medium">My videos use an AI voice, avatar or AI host</span>
+              <span className="text-muted">
+                Lets us check the rule on AI personas giving advice on health, money, law or politics. Without it we only look for AI
+                mentions in your descriptions.
+              </span>
+            </label>
+          </div>
           <div>
             <button
               type="button"
@@ -262,6 +285,7 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
                 transcripts: fullTexts,
                 studio: report.studio,
                 studioSource: report.studioSource,
+                aiHost: report.aiHost,
               }}
             />
           )}

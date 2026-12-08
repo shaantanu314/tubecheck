@@ -8,6 +8,7 @@
 import {
   fixFor,
   formatDuration,
+  joinList,
   messageFor,
   quote,
   readablePattern,
@@ -27,7 +28,11 @@ export type SignalId =
   | "durationUniformity"
   | "transcriptDuplicate"
   | "lowNarration"
-  | "uploadBurst";
+  | "uploadBurst"
+  | "aiPersonaSensitive";
+
+/** Topics that count as "sensitive" for the AI-persona signal. */
+export type SensitiveTopic = "health" | "finance" | "legal" | "politics";
 
 /** Every tunable number lives here, so the scoring can be reviewed (and changed) in one place. */
 export const RISK_CONFIG = {
@@ -39,6 +44,7 @@ export const RISK_CONFIG = {
     transcriptDuplicate: 25, // The same script read over different footage.
     lowNarration: 10, // Almost no spoken words: footage or a compilation without commentary.
     uploadBurst: 10, // Many uploads in one day.
+    aiPersonaSensitive: 15, // An AI voice, avatar or host giving advice on health, money, law or politics.
   } satisfies Record<SignalId, number>,
   /** A title template only counts once this many titles share it. */
   titleTemplateMinGroup: 3,
@@ -54,6 +60,34 @@ export const RISK_CONFIG = {
   lowNarration: { maxWordsPerMinute: 40, minDurationSec: 180 },
   /** This many uploads inside any 24 hour window around the video is a burst. */
   burst: { minUploads: 5, windowMs: 24 * 60 * 60 * 1000 },
+  /**
+   * AI personas on sensitive topics. Topic words are matched case-insensitively as whole words in the title and
+   * description (a space in a phrase matches any run of spaces). AI-host markers are matched the same way, and a
+   * space or hyphen between their words are interchangeable ("AI-generated" = "AI generated").
+   */
+  aiPersona: {
+    /** Share of the channel's videos on sensitive topics at which the signal reaches full strength. */
+    fullShare: 0.5,
+    /** Strength never drops below this once the signal fires: the video itself is both sensitive and AI-hosted. */
+    minStrength: 0.3,
+    topics: {
+      health: [
+        "diagnose", "diagnosis", "symptom", "symptoms", "medication", "medications", "dosage", "side effects",
+        "treatment", "cure", "disease", "supplement", "supplements", "medical advice", "weight loss", "diabetes", "cancer",
+      ],
+      finance: [
+        "stocks to buy", "invest", "investing", "investment", "investments", "stock market", "financial advice",
+        "crypto", "retirement", "passive income", "dividend", "dividends", "tax", "taxes", "mortgage", "trading",
+      ],
+      legal: [
+        "lawyer", "attorney", "lawsuit", "your rights", "legal advice", "sue", "court", "is it legal", "tenant rights",
+      ],
+      politics: ["election", "elections", "vote", "voting", "politics", "political", "candidate", "ballot", "senate", "congress"],
+    } satisfies Record<SensitiveTopic, string[]>,
+    aiHostMarkers: [
+      "AI voice", "AI-generated", "narrated by AI", "virtual host", "AI avatar", "AI host", "AI narrator", "AI presenter",
+    ],
+  },
   /** Score (0–100) at which a video becomes "medium" and "high". */
   levels: { medium: 30, high: 55 },
   /** How many videos each reviewer-set rule picks. */
@@ -97,7 +131,7 @@ export type Reason = {
 
 export type SignalStatus = "fired" | "clear" | "no-data";
 
-/** What one signal did to one video's score. All six signals appear for every video. */
+/** What one signal did to one video's score. Every signal appears for every video. */
 export type SignalBreakdown = {
   signal: SignalId;
   /** Plain-English name, e.g. "Title template". */
@@ -211,6 +245,12 @@ export type RiskInput = {
   studio?: readonly StudioMetrics[];
   /** Where `studio` came from: a Studio CSV (default) or the YouTube Analytics API for a connected channel. */
   studioSource?: "csv" | "analytics";
+  /**
+   * Whether the creator says their videos use an AI voice, avatar or host. `true` is the checkbox on /check;
+   * `false` means they said no (the signal then reports "clear"); left out means "not told", so the signal has data
+   * only for videos whose own text names an AI host.
+   */
+  aiHost?: boolean;
 };
 
 // ---------------------------------------------------------------------------
@@ -247,6 +287,11 @@ const TEXT: Record<SignalId, { label: string; headline: string; fix: string }> =
     label: "Upload burst",
     headline: "Many videos were uploaded on the same day",
     fix: "Spread uploads out, and unlist or remove low-effort filler instead of publishing it in bulk.",
+  },
+  aiPersonaSensitive: {
+    label: "AI persona on sensitive topics",
+    headline: "AI voices or hosts give advice on health, money, law or politics",
+    fix: "Have a real, named person present or review the advice, and cite your sources on screen and in the description.",
   },
 };
 
@@ -308,6 +353,40 @@ function burstWindows(uploads: readonly Upload[]): { count: number; members: num
     }
     return best;
   });
+}
+
+// ---------------------------------------------------------------------------
+// AI persona on sensitive topics (whole-word matching on the creator's own text)
+// ---------------------------------------------------------------------------
+
+const escapeRegExp = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whole-word, case-insensitive matcher for a phrase: "taxi" doesn't match "tax"; spaces match any whitespace run. */
+function phraseMatcher(phrase: string, hyphenOk: boolean): RegExp {
+  const words = phrase.trim().split(hyphenOk ? /[\s-]+/ : /\s+/).map(escapeRegExp);
+  const body = words.join(hyphenOk ? "[\\s-]+" : "\\s+");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, "iu");
+}
+
+const TOPIC_MATCHERS: { topic: SensitiveTopic; term: string; re: RegExp }[] = (
+  Object.keys(RISK_CONFIG.aiPersona.topics) as SensitiveTopic[]
+).flatMap((topic) =>
+  RISK_CONFIG.aiPersona.topics[topic].map((term) => ({ topic, term, re: phraseMatcher(term, false) })),
+);
+const AI_HOST_MATCHERS = RISK_CONFIG.aiPersona.aiHostMarkers.map((marker) => ({ marker, re: phraseMatcher(marker, true) }));
+
+/** Sensitive topics found in a title and description: the first matching term per topic. */
+function sensitiveTopics(title: string, description: string): { topic: SensitiveTopic; term: string }[] {
+  const text = `${title}\n${description}`;
+  const found = new Map<SensitiveTopic, string>();
+  for (const m of TOPIC_MATCHERS) if (!found.has(m.topic) && m.re.test(text)) found.set(m.topic, m.term);
+  return [...found].map(([topic, term]) => ({ topic, term }));
+}
+
+/** The first AI-host marker in a description (or title), as the creator's configured phrase; null when none. */
+function aiHostMarker(title: string, description: string): string | null {
+  const text = `${title}\n${description}`;
+  return AI_HOST_MATCHERS.find((m) => m.re.test(text))?.marker ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -414,6 +493,8 @@ function missingDataHint(
       if (!ctx.cap) return "Add a caption file for this video.";
       if (!ctx.longEnough) return `Only checked on videos longer than ${Math.round(minDurationSec / 60)} minutes.`;
       return "The caption file doesn't give a usable speaking rate.";
+    case "aiPersonaSensitive":
+      return "Tell us if you use an AI voice, avatar or host (tick the box on the check page), or say so in the description.";
     default:
       return "Not enough data to check this.";
   }
@@ -435,6 +516,8 @@ export function avoidText(id: SignalId): string {
       return `On videos longer than ${Math.round(c.lowNarration.minDurationSec / 60)} minutes, keep at least ${c.lowNarration.maxWordsPerMinute} spoken words per minute of commentary.`;
     case "uploadBurst":
       return `Don't upload more than ${c.burst.minUploads - 1} videos in 24 hours.`;
+    case "aiPersonaSensitive":
+      return "Don't present an AI voice, avatar or host as the expert on health, money, law or politics: have a real, named person present or review the advice, and cite sources on screen and in the description.";
   }
 }
 
@@ -548,6 +631,19 @@ function buildFinding(
         (top ? `; the busiest was ${top.count} uploads within 24 hours around ${top.from}.` : ".");
       break;
     }
+    case "aiPersonaSensitive": {
+      const e = evidenceOf(firedVideos[0]);
+      const topics = new Set<string>();
+      for (const v of firedVideos) {
+        const ev = evidenceOf(v);
+        if (ev.signal === "aiPersonaSensitive") for (const t of ev.topics) topics.add(t.topic);
+      }
+      const sensitive = e.signal === "aiPersonaSensitive" ? e.sensitiveVideos : n;
+      headline =
+        `${n} of your ${total} videos combine an AI voice or host with ${joinList([...topics])} topics` +
+        (sensitive > n ? ` (${sensitive} videos in all touch these topics).` : ".");
+      break;
+    }
   }
 
   const affected = firedVideos.map((v) => uploadsById.get(v.videoId)).filter((u): u is Upload => !!u);
@@ -588,6 +684,8 @@ export function scoreChannel(input: RiskInput): RiskResult {
   const ref = (u: Upload): VideoRef => ({ videoId: u.videoId, title: u.title });
   const uploadsById = new Map(uploads.map((u) => [u.videoId, u]));
   const durationUploads = uploads.filter((u) => u.durationSec > 0).length;
+  const topicsByVideo = uploads.map((u) => sensitiveTopics(u.title, u.description));
+  const sensitiveShare = uploads.length ? topicsByVideo.filter((t) => t.length > 0).length / uploads.length : 0;
   /** Unrounded numbers behind each video's score, for the channel plan. */
   const calcs = new Map<string, { exactPoints: Map<SignalId, number>; got: number; total: number }>();
 
@@ -674,6 +772,29 @@ export function scoreChannel(input: RiskInput): RiskResult {
           to: dates[dates.length - 1],
         },
       });
+    }
+
+    // AI persona on sensitive topics. Needs to know about an AI host: the creator's say-so (checkbox) or a marker
+    // in this video's own text. Without either, there is nothing to check ("no-data"), not "clear".
+    const marker = aiHostMarker(u.title, u.description);
+    const hostKnown = input.aiHost !== undefined || marker !== null;
+    if (hostKnown) {
+      available.add("aiPersonaSensitive");
+      const topics = topicsByVideo[i];
+      if ((input.aiHost === true || marker !== null) && topics.length > 0) {
+        const { fullShare, minStrength } = RISK_CONFIG.aiPersona;
+        fired.set("aiPersonaSensitive", {
+          strength: Math.max(minStrength, clamp01(sensitiveShare / fullShare)),
+          evidence: {
+            signal: "aiPersonaSensitive",
+            topics,
+            aiHost: input.aiHost === true ? "checkbox" : "description",
+            marker,
+            sensitiveVideos: topicsByVideo.filter((t) => t.length > 0).length,
+            total: uploads.length,
+          },
+        });
+      }
     }
 
     // Caption-based signals, only for videos that have caption metrics.
