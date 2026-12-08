@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { AiPanel, AiVideoNote, type AiState } from "@/components/ai-analysis";
+import { YppStanding } from "@/components/ypp-standing";
 import type { ActionItem } from "@/lib/actionItems";
 import { analysisSchema, buildAnalyzeRequest, type Analysis } from "@/lib/aiTypes";
 import { DEEP_AUDIT, LOCKED_LABEL } from "@/lib/deepAudit";
@@ -219,6 +220,7 @@ export function ReportView({
   result,
   actionItems,
   captionTexts,
+  studioWatchHours,
   deepAudit,
   focus,
 }: {
@@ -229,6 +231,8 @@ export function ReportView({
   actionItems?: readonly ActionItem[];
   /** videoId → caption text loaded in this browser. Sent only when the creator clicks the AI button. */
   captionTexts?: Readonly<Record<string, string>>;
+  /** Total watch hours of the Studio export, when one was added: prefills "Where you stand". */
+  studioWatchHours?: number | null;
   /**
    * The free deep audit of this channel: the AI analysis covers only these videos (the server enforces 5 per channel
    * every 30 days), and every other video shows a locked row. Without it the report shows no lock rows.
@@ -391,6 +395,8 @@ export function ReportView({
           )}
         </div>
       </div>
+
+      <YppStanding studioWatchHours={studioWatchHours} />
 
       <AiPanel state={ai} videoCount={sendCount} captionCount={captionCount} deepAudit={!!deepAudit} onRun={() => void runAi()} />
 

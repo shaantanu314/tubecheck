@@ -53,6 +53,7 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
   const [studio, setStudio] = useState<StudioMetrics[]>([]);
   const [analytics, setAnalytics] = useState<StudioMetrics[]>([]);
   const [captionTexts, setCaptionTexts] = useState<Record<string, string>>({});
+  const [studioHours, setStudioHours] = useState<number | null>(null);
   const [fullTexts, setFullTexts] = useState<Record<string, string>>({});
   const [fetchedTranscripts, setFetchedTranscripts] = useState<TranscriptItem[]>([]);
   const [sources, setSources] = useState<Record<string, TranscriptSource>>({});
@@ -231,7 +232,7 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
             onSources={setSources}
           />
           <OwnedWatchTime channelId={lookup.channel.channelId} onMetrics={onAnalytics} overriddenByCsv={studio.length > 0} />
-          <StudioImport uploads={lookup.uploads} onMetrics={onStudio} />
+          <StudioImport uploads={lookup.uploads} onMetrics={onStudio} onTotalHours={setStudioHours} />
           <div>
             <button
               type="button"
@@ -248,6 +249,7 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
               uploads={report.uploads}
               result={report.result}
               captionTexts={captionTexts}
+              studioWatchHours={studioHours}
               deepAudit={{ channelId: lookup.channel.channelId, selected: deepAudit }}
             />
           )}

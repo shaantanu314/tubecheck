@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { SmoothScroll } from "@/components/smooth-scroll";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
+import { YppBanner } from "@/components/ypp-banner";
 import "./globals.css";
 
 // cacheComponents forbids reading the clock during prerender; cache it instead.
@@ -33,6 +35,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col">
         <SmoothScroll />
         <SiteHeader />
+        <Suspense fallback={null}>
+          <YppBanner />
+        </Suspense>
         <main id="content" className="flex flex-1 flex-col">
           {children}
         </main>

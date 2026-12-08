@@ -25,11 +25,14 @@ function readAsText(file: File): Promise<string> {
 export function StudioImport({
   uploads,
   onMetrics,
+  onTotalHours,
 }: {
   /** The channel's uploads, used to match rows to videos. */
   uploads: readonly VideoOption[];
   /** Called with each matched video's watch share whenever the file or uploads change. */
   onMetrics?: (metrics: StudioMetrics[]) => void;
+  /** Called with the total watch hours of the loaded file (or `null` with no file): a starting point for the YPP card. */
+  onTotalHours?: (hours: number | null) => void;
 }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState("");
@@ -61,6 +64,10 @@ export function StudioImport({
   useEffect(() => {
     onMetrics?.(join?.metrics ?? []);
   }, [join, onMetrics]);
+
+  useEffect(() => {
+    onTotalHours?.(join && join.totalWatchHours > 0 ? join.totalWatchHours : null);
+  }, [join, onTotalHours]);
 
   return (
     <section aria-labelledby={`${inputId}-h`} className="flex flex-col gap-3">
