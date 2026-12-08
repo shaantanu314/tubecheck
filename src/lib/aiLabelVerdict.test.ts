@@ -1,0 +1,189 @@
+import { describe, expect, it } from "vitest";
+import { AI_LABEL_RULES, PLATFORM_ORDER, RULES_LAST_VERIFIED } from "./aiLabelRules";
+import {
+  EMPTY_ANSWERS,
+  FOOTER_NOTE,
+  VERDICT_LABELS,
+  buildLabelCheckMarkdown,
+  verdict,
+  verdictsForAll,
+  type Answers,
+} from "./aiLabelVerdict";
+import { buildSignals, summariseSignals, type C2paSignals, type ProvenanceSignals, type Tri } from "./provenance";
+
+function c2pa(types: string[], onTrustList: Tri = "yes"): C2paSignals {
+  return { tool: "Test tool", signer: "Test signer", otherTools: [], signatureValid: "yes", onTrustList, digitalSourceTypes: types };
+}
+
+const noSignals = buildSignals(null, null);
+/** Google Veo style: trusted C2PA, created by a trained model. */
+const veoTrusted = buildSignals(c2pa(["trainedAlgorithmicMedia"]), null);
+const untrustedFlux = buildSignals(c2pa(["trainedAlgorithmicMedia"], "no"), null);
+/** Photoshop Generative Fill: C2PA says real media edited with AI. */
+const genFill = buildSignals(c2pa(["compositeWithTrainedAlgorithmicMedia"]), null);
+const iptcOnly = buildSignals(null, "trainedAlgorithmicMedia");
+
+const realistic: Answers = { role: "fully-ai", mistakable: true, realPerson: false, aiAudioFocus: false };
+const cartoon: Answers = { role: "fully-ai", mistakable: false, realPerson: false, aiAudioFocus: false };
+
+const at = (s: ProvenanceSignals, a: Answers) => Object.fromEntries(PLATFORM_ORDER.map((p) => [p, verdict(s, a, p).verdict]));
+
+describe("verdict: signals the platform reads", () => {
+  it("Veo clip with trusted C2PA: YouTube and TikTok auto-label permanently", () => {
+    expect(verdict(veoTrusted, realistic, "youtube").verdict).toBe("auto-label-permanent");
+    expect(verdict(veoTrusted, EMPTY_ANSWERS, "tiktok").verdict).toBe("auto-label-permanent");
+    expect(verdict(veoTrusted, realistic, "youtube").reason).toMatch(/can't be removed/);
+  });
+
+  it("Instagram and Facebook don't read C2PA here, so the answers decide", () => {
+    expect(verdict(veoTrusted, realistic, "instagram").verdict).toBe("must-disclose");
+    expect(verdict(veoTrusted, realistic, "facebook").verdict).toBe("must-disclose");
+  });
+
+  it("IPTC-only AI metadata is likely to be auto-labelled by Meta but not by YouTube", () => {
+    expect(verdict(iptcOnly, EMPTY_ANSWERS, "instagram").verdict).toBe("auto-label-likely");
+    expect(verdict(iptcOnly, EMPTY_ANSWERS, "facebook").verdict).toBe("auto-label-likely");
+    expect(verdict(iptcOnly, EMPTY_ANSWERS, "youtube").verdict).toBe("unclear");
+  });
+
+  it("a C2PA 'edited with AI' claim is likely (not permanent) on YouTube, permanent on TikTok", () => {
+    expect(verdict(genFill, EMPTY_ANSWERS, "youtube").verdict).toBe("auto-label-likely");
+    expect(verdict(genFill, EMPTY_ANSWERS, "tiktok").verdict).toBe("auto-label-permanent");
+  });
+
+  it("a signer that isn't on the trust list doesn't promise an auto-label; the answers decide", () => {
+    expect(verdict(untrustedFlux, realistic, "youtube").verdict).toBe("must-disclose");
+    expect(verdict(untrustedFlux, EMPTY_ANSWERS, "youtube").verdict).toBe("unclear");
+  });
+});
+
+describe("verdict: what the creator says", () => {
+  it("Kling clip with no metadata but realistic: must disclose everywhere", () => {
+    expect(at(noSignals, realistic)).toEqual({ youtube: "must-disclose", instagram: "must-disclose", facebook: "must-disclose", tiktok: "must-disclose" });
+  });
+
+  it("AI-only script with real footage: no label needed anywhere", () => {
+    const a: Answers = { role: "support-only", mistakable: false, realPerson: false, aiAudioFocus: false };
+    expect(at(noSignals, a)).toEqual({ youtube: "no-label-needed", instagram: "no-label-needed", facebook: "no-label-needed", tiktok: "no-label-needed" });
+  });
+
+  it("Gen Fill spot-removal (minor edit): no label on Instagram, Facebook and YouTube's rule; TikTok is unclear", () => {
+    const a: Answers = { role: "edited-minor", mistakable: true, realPerson: false, aiAudioFocus: false };
+    expect(verdict(noSignals, a, "instagram").verdict).toBe("no-label-needed");
+    // Photoshop writes C2PA, which Instagram doesn't read here.
+    expect(verdict(genFill, a, "instagram").verdict).toBe("no-label-needed");
+    expect(verdict(noSignals, a, "youtube").verdict).toBe("no-label-needed");
+    expect(verdict(noSignals, a, "tiktok").verdict).toBe("unclear");
+  });
+
+  it("stylised cartoon: no label on YouTube or Instagram", () => {
+    expect(verdict(noSignals, cartoon, "youtube").verdict).toBe("no-label-needed");
+    expect(verdict(noSignals, cartoon, "instagram").verdict).toBe("no-label-needed");
+    expect(verdict(noSignals, cartoon, "tiktok").verdict).toBe("no-label-needed");
+  });
+
+  it("a real person saying or doing something they didn't: must disclose, even if it looks stylised", () => {
+    const a: Answers = { role: "edited-major", mistakable: false, realPerson: true, aiAudioFocus: false };
+    expect(at(noSignals, a)).toEqual({ youtube: "must-disclose", instagram: "must-disclose", facebook: "must-disclose", tiktok: "must-disclose" });
+  });
+
+  it("AI music as the focus: must disclose on YouTube and TikTok, unclear on Meta", () => {
+    const a: Answers = { role: "fully-ai", mistakable: false, realPerson: false, aiAudioFocus: true };
+    expect(verdict(noSignals, a, "youtube").verdict).toBe("must-disclose");
+    expect(verdict(noSignals, a, "tiktok").verdict).toBe("must-disclose");
+    expect(verdict(noSignals, a, "instagram").verdict).toBe("unclear");
+  });
+
+  it("no answers yet: unclear everywhere, and says to answer", () => {
+    for (const p of PLATFORM_ORDER) {
+      const v = verdict(noSignals, EMPTY_ANSWERS, p);
+      expect(v.verdict).toBe("unclear");
+      expect(v.reason).toMatch(/Answer/);
+    }
+  });
+
+  it("AI visuals with some questions unanswered: unclear", () => {
+    expect(verdict(noSignals, { ...realistic, realPerson: null }, "youtube").verdict).toBe("unclear");
+  });
+});
+
+describe("verdict: output", () => {
+  it("always returns the exact place to toggle, a source link and the date checked", () => {
+    const out = verdictsForAll(noSignals, realistic);
+    expect(out.map((v) => v.platform)).toEqual(["youtube", "instagram", "facebook", "tiktok"]);
+    expect(out[0].toggle).toContain("YouTube Studio");
+    expect(out[0].toggle).toContain("Altered or synthetic content");
+    expect(out[1].toggle).toContain("Advanced settings");
+    expect(out[1].toggle).toContain("AI label");
+    expect(out[3].toggle).toContain("More options");
+    expect(out[3].toggle).toContain("AI-generated content");
+    for (const v of out) {
+      expect(v.sourceUrl).toMatch(/^https:\/\//);
+      expect(v.lastVerified).toBe(RULES_LAST_VERIFIED);
+      expect(VERDICT_LABELS[v.verdict]).toBeTruthy();
+    }
+  });
+
+  it("never advises hiding, stripping or removing AI signals; must-disclose says to disclose", () => {
+    const answers: Answers[] = [
+      EMPTY_ANSWERS,
+      realistic,
+      cartoon,
+      { role: "edited-minor", mistakable: true, realPerson: false, aiAudioFocus: false },
+      { role: "support-only", mistakable: false, realPerson: false, aiAudioFocus: false },
+      { role: "fully-ai", mistakable: false, realPerson: false, aiAudioFocus: true },
+    ];
+    for (const s of [noSignals, veoTrusted, untrustedFlux, genFill, iptcOnly]) {
+      for (const a of answers) {
+        for (const v of verdictsForAll(s, a)) {
+          expect(v.reason).not.toMatch(/\b(strip|hide|hiding|scrub|erase|delete)\b/i);
+          expect(v.reason).not.toMatch(/(?<!can't be )\bremov/i);
+          if (v.verdict === "must-disclose") expect(v.reason).toMatch(/disclose/i);
+        }
+      }
+    }
+  });
+});
+
+describe("rules table", () => {
+  it("has one complete, dated, sourced entry per platform", () => {
+    expect(Object.keys(AI_LABEL_RULES).sort()).toEqual(["facebook", "instagram", "tiktok", "youtube"]);
+    for (const r of Object.values(AI_LABEL_RULES)) {
+      expect(r.rule.length).toBeGreaterThan(20);
+      expect(r.exemptions.length).toBeGreaterThan(0);
+      expect(r.autoLabel.text.length).toBeGreaterThan(10);
+      expect(r.permanence.length).toBeGreaterThan(5);
+      expect(r.consequences.length).toBeGreaterThan(5);
+      expect(r.toggle.length).toBeGreaterThan(10);
+      expect(r.sourceUrl).toMatch(/^https:\/\//);
+      expect(r.lastVerified).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    }
+  });
+});
+
+describe("buildLabelCheckMarkdown", () => {
+  it("exports signals, answers and a verdict table in the report style, with the footer note", () => {
+    const md = buildLabelCheckMarkdown({
+      fileName: "my_clip*.mp4",
+      summary: summariseSignals(veoTrusted),
+      signals: veoTrusted,
+      answers: realistic,
+      generatedOn: "2026-12-08",
+    });
+    expect(md).toContain("# Tube Check AI label check: my\\_clip\\*.mp4");
+    expect(md).toContain("Generated on 2026-12-08.");
+    expect(md).toContain("> " + FOOTER_NOTE);
+    expect(md).toContain("**Summary:** Fully AI-generated");
+    expect(md).toContain("| Platform | Verdict | Why | Where to set it |");
+    expect(md).toContain("[YouTube](https://support.google.com/youtube/answer/14328491) (checked 2026-12-04)");
+    expect(md).toContain(VERDICT_LABELS["auto-label-permanent"]);
+    expect(md.trim().endsWith(FOOTER_NOTE)).toBe(true);
+  });
+
+  it("copes with no signals and no answers", () => {
+    const md = buildLabelCheckMarkdown({ fileName: "a.jpg", summary: summariseSignals(noSignals), signals: noSignals, answers: EMPTY_ANSWERS });
+    expect(md).toContain("**C2PA manifest:** none");
+    expect(md).toContain("not answered");
+    expect(md).not.toContain("Generated on");
+  });
+});

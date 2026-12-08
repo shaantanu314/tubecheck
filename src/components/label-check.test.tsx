@@ -81,3 +81,50 @@ describe("<LabelCheck />", () => {
     expect(screen.queryByRole("heading", { name: "clip.mp4" })).toBeNull();
   });
 });
+
+describe("<LabelCheck /> verdicts", () => {
+  async function open(signals = buildSignals(null, null)) {
+    render(<LabelCheck readSignals={vi.fn().mockResolvedValue(signals)} />);
+    pick([new File(["x"], "clip.mp4", { type: "video/mp4" })]);
+    await screen.findByRole("heading", { name: "Do you need to disclose it?" });
+  }
+
+  it("asks four questions and shows a verdict card per platform with date, source and toggle", async () => {
+    await open();
+    expect(screen.getAllByRole("group")).toHaveLength(4);
+    const cards = within(screen.getByRole("list", { name: "Verdict per platform" })).getAllByRole("listitem");
+    expect(cards).toHaveLength(4);
+    expect(within(cards[0]).getByText(/Where to set it:/).parentElement).toHaveTextContent("YouTube Studio");
+    expect(within(cards[0]).getByText(/Checked 2026-12-04/)).toBeInTheDocument();
+    expect(within(cards[0]).getByRole("link", { name: "Source" })).toHaveAttribute("href", "https://support.google.com/youtube/answer/14328491");
+    expect(screen.getByText(/Rules last checked 2026-12-04\. Platforms change them; not legal advice\./)).toBeInTheDocument();
+  });
+
+  it("tells a creator with a realistic AI clip to disclose", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Fully AI-generated" }));
+    const yes = screen.getAllByRole("radio", { name: "Yes" });
+    const no = screen.getAllByRole("radio", { name: "No" });
+    fireEvent.click(yes[0]); // mistakable
+    fireEvent.click(no[1]); // real person
+    fireEvent.click(no[2]); // audio focus
+    const cards = within(screen.getByRole("list", { name: "Verdict per platform" })).getAllByRole("listitem");
+    for (const card of cards) expect(within(card).getByText("You need to disclose")).toBeInTheDocument();
+  });
+
+  it("shows a permanent auto-label from C2PA on YouTube", async () => {
+    await open(veo);
+    const cards = within(screen.getByRole("list", { name: "Verdict per platform" })).getAllByRole("listitem");
+    expect(within(cards[0]).getByText("Will be auto-labelled, and the label is permanent")).toBeInTheDocument();
+  });
+
+  it("copies Markdown to the clipboard", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Copy as Markdown" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0][0]).toContain("# Tube Check AI label check: clip.mp4");
+    expect(await screen.findByText("Copied.")).toBeInTheDocument();
+  });
+});
