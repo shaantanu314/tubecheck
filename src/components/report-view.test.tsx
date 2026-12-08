@@ -25,6 +25,17 @@ function videoCards() {
 }
 
 describe("ReportView", () => {
+  it("shows an Against YouTube's rules row per bucket, linking to /policy", () => {
+    render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} />);
+    const section = within(screen.getByRole("region", { name: "Against YouTube's rules" }));
+    expect(section.getAllByRole("listitem").filter((li) => li.textContent?.includes("What YouTube says"))).toHaveLength(4);
+    expect(section.getByText("Generic or repetitive content")).toBeInTheDocument();
+    expect(section.getAllByText(/Risk found/)).toHaveLength(1);
+    expect(section.getAllByText(/Not checked/)).toHaveLength(3);
+    const links = section.getAllByRole("link", { name: "What YouTube says about this" });
+    expect(links.map((a) => a.getAttribute("href"))).toContain("/policy#reused-h");
+  });
+
   it("renders the summary card, reviewer set, ranked list and disclaimer", () => {
     render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} />);
     expect(screen.getByRole("heading", { name: "Report for My Channel" })).toBeInTheDocument();

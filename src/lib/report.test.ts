@@ -38,6 +38,20 @@ describe("report rows and filters", () => {
 describe("buildReportMarkdown", () => {
   const md = buildReportMarkdown({ channelTitle: "My *Channel*", uploads, result, generatedOn: "2026-12-02" });
 
+  it("has an Against YouTube's rules section with every bucket, its score and what to check", () => {
+    expect(md).toContain("## Against YouTube's rules");
+    expect(md).toContain("### Generic or repetitive content: Risk found");
+    expect(md).toContain("- **Bucket score:** 36/100");
+    expect(md).toContain("- **Videos driving it:** [Top 10 \\[facts\\] you didn't know](https://www.youtube.com/watch?v=vid00000001)");
+    expect(md).toContain("### Reused content: Not checked");
+    expect(md).toContain("- **To check it:** Add caption files for this video.");
+    expect(md).toContain("### Unsatisfying or off-putting content: Not checked");
+    expect(md).toContain("- **Bucket score:** —");
+    expect(md).toContain("- **Check this yourself:**");
+    expect(md).toContain("- More: /policy#off-putting-h");
+    expect(md).toContain("### AI personas related to sensitive topics: Not checked");
+  });
+
   it("contains the summary, reviewer set, ranked videos with fixes and the disclaimer", () => {
     expect(md).toContain("# Tube Check report: My \\*Channel\\*");
     expect(md).toContain("**Overall level:** High (56/100)");

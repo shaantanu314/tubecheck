@@ -3,6 +3,8 @@
  * Pure TypeScript with no Node, DB or network imports, so it runs in the browser and nothing leaves the device.
  */
 import { impactText, type ActionItem } from "./actionItems";
+import { BUCKET_STATUS_LABEL, bucketSummary } from "./bucketSummary";
+import { POLICY_BUCKETS } from "./policy";
 import { evidenceLines } from "./evidence";
 import type { Analysis } from "./aiTypes";
 import type { Level, PlanStep, RiskResult, SignalBreakdown, VideoRisk } from "./risk";
@@ -160,6 +162,19 @@ export function buildReportMarkdown(args: {
     lines.push(`   - Overall score after this step: ${estimateText(summary.overallScore, step)}`);
   });
   lines.push("");
+
+  lines.push("## Against YouTube's rules", "");
+  lines.push("Each row is one of YouTube's four policy buckets (details on the /policy page of Tube Check).", "");
+  for (const b of bucketSummary(result, POLICY_BUCKETS)) {
+    lines.push(`### ${b.name}: ${BUCKET_STATUS_LABEL[b.status]}`, "");
+    lines.push(`- **Bucket score:** ${b.score === null ? "—" : `${b.score}/100`}`);
+    const driving = links(b.drivingVideoIds);
+    if (driving) lines.push(`- **Videos driving it:** ${driving}`);
+    if (b.status === "not-checked" && b.unlockedBy) lines.push(`- **To check it:** ${escapeInline(b.unlockedBy)}`);
+    lines.push(`- **${b.status === "not-checked" ? "Check this yourself" : "Still check yourself"}:**`);
+    for (const c of b.checkYourself) lines.push(`  - ${escapeInline(c)}`);
+    lines.push(`- More: ${b.href}`, "");
+  }
 
   if (args.ai) {
     const { summary: s } = args.ai;

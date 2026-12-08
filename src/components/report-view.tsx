@@ -5,6 +5,7 @@ import { useMemo, useRef, useState } from "react";
 import { AiPanel, AiVideoNote, type AiState } from "@/components/ai-analysis";
 import { YppStanding } from "@/components/ypp-standing";
 import type { ActionItem } from "@/lib/actionItems";
+import { BUCKET_STATUS_LABEL, bucketSummary, type BucketStatus } from "@/lib/bucketSummary";
 import { analysisSchema, buildAnalyzeRequest, type Analysis } from "@/lib/aiTypes";
 import { DEEP_AUDIT, LOCKED_LABEL } from "@/lib/deepAudit";
 import { evidenceLines } from "@/lib/evidence";
@@ -26,6 +27,7 @@ import {
   type ReportRow,
   type RiskFilter,
 } from "@/lib/report";
+import { POLICY_BUCKETS } from "@/lib/policy";
 import type { Level, RiskResult, SignalBreakdown } from "@/lib/risk";
 import type { Upload } from "@/lib/youtube";
 
@@ -72,6 +74,65 @@ function VideoTitle({ upload }: { upload: Upload }) {
       {upload.title}
       <span className="sr-only"> (opens YouTube in a new tab)</span>
     </a>
+  );
+}
+
+const BUCKET_ICON: Record<BucketStatus, string> = { risk: "▲", ok: "✓", "not-checked": "?" };
+
+/** One row per YouTube policy bucket: status, the bucket's own score, the videos driving it and what to check by hand. */
+function RulesSection({ result, rows }: { result: RiskResult; rows: readonly ReportRow[] }) {
+  const buckets = useMemo(() => bucketSummary(result, POLICY_BUCKETS), [result]);
+  const byId = useMemo(() => new Map(rows.map((r) => [r.upload.videoId, r.upload])), [rows]);
+  return (
+    <section aria-labelledby="rules-h" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4">
+      <h3 id="rules-h" className="text-lg font-semibold">
+        Against YouTube&apos;s rules
+      </h3>
+      <p className="text-sm text-muted">YouTube&apos;s own four categories: what we found, what we could not check, and what to look at yourself.</p>
+      <ul className="flex flex-col gap-3">
+        {buckets.map((b) => (
+          <li key={b.id} className="flex flex-col gap-2 rounded-xl border border-border p-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">{b.name}</span>
+              <span className={b.status === "risk" ? "font-semibold text-risk-high" : "text-muted"}>
+                <span aria-hidden="true">{BUCKET_ICON[b.status]} </span>
+                {BUCKET_STATUS_LABEL[b.status]}
+                <span className="text-muted"> · score {b.score === null ? "—" : `${b.score}/100`}</span>
+              </span>
+            </div>
+            {b.drivingVideoIds.length > 0 && (
+              <p className="break-words">
+                Driving it:{" "}
+                {b.drivingVideoIds.map((id, i) => {
+                  const u = byId.get(id);
+                  return u ? (
+                    <span key={id}>
+                      {i > 0 && ", "}
+                      <a href={videoUrl(id)} target="_blank" rel="noopener noreferrer" className="text-link underline underline-offset-4">
+                        {u.title}
+                        <span className="sr-only"> (opens YouTube in a new tab)</span>
+                      </a>
+                    </span>
+                  ) : null;
+                })}
+              </p>
+            )}
+            {b.status === "not-checked" && b.unlockedBy && <p className="text-muted">To check it: {b.unlockedBy}</p>}
+            <div>
+              <p className="font-medium">{b.status === "not-checked" ? "Check this yourself" : "Still check yourself"}</p>
+              <ul className="list-disc pl-5 text-muted">
+                {b.checkYourself.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            </div>
+            <Link href={b.href} className="text-link underline underline-offset-4">
+              What YouTube says about this
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -399,6 +460,8 @@ export function ReportView({
       <YppStanding studioWatchHours={studioWatchHours} />
 
       <AiPanel state={ai} videoCount={sendCount} captionCount={captionCount} deepAudit={!!deepAudit} onRun={() => void runAi()} />
+
+      <RulesSection result={result} rows={rows} />
 
       <section aria-labelledby="plan-h" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4">
         <h3 id="plan-h" className="text-lg font-semibold">
