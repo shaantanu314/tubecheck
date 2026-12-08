@@ -3,6 +3,7 @@
  * Pure TypeScript with no Node, DB or network imports, so it runs in the browser and nothing leaves the device.
  */
 import { impactText, type ActionItem } from "./actionItems";
+import { appealPlan, appealPlanMarkdown, appealSummary, type AppealPlan } from "./appealPlan";
 import { BUCKET_STATUS_LABEL, bucketSummary } from "./bucketSummary";
 import { POLICY_BUCKETS } from "./policy";
 import { evidenceLines } from "./evidence";
@@ -111,6 +112,10 @@ export function buildReportMarkdown(args: {
   actionItems?: readonly ActionItem[];
   /** The optional AI analysis; when present it is added to the export, clearly labelled. */
   ai?: Analysis | null;
+  /** The appeal video plan to export. When omitted, the "reused content" plan is built from the scan. */
+  appeal?: AppealPlan | null;
+  /** Used for the channel URL in the appeal plan. */
+  channelId?: string | null;
 }): string {
   const { channelTitle, uploads, result } = args;
   const aiByVideo = new Map((args.ai?.videos ?? []).map((v) => [v.videoId, v]));
@@ -216,6 +221,10 @@ export function buildReportMarkdown(args: {
     lines.push(`- ${videoLine(r)}: ${LEVEL_LABEL[r.risk.level]}, score ${r.risk.score}${why}`);
   }
   lines.push("");
+
+  const appeal =
+    args.appeal ?? appealPlan(appealSummary({ channelTitle, channelId: args.channelId, uploads, result }), "reused");
+  lines.push(...appealPlanMarkdown(appeal));
 
   lines.push("## All videos, riskiest first", "");
   rows.forEach((r, i) => {

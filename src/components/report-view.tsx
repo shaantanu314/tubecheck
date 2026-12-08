@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { AiPanel, AiVideoNote, type AiState } from "@/components/ai-analysis";
+import { AppealPlanSection } from "@/components/appeal-plan";
 import { YppStanding } from "@/components/ypp-standing";
 import type { ActionItem } from "@/lib/actionItems";
 import { BUCKET_STATUS_LABEL, bucketSummary, type BucketStatus } from "@/lib/bucketSummary";
 import { analysisSchema, buildAnalyzeRequest, type Analysis } from "@/lib/aiTypes";
+import { appealPlan, appealSummary, type RejectionType } from "@/lib/appealPlan";
 import { DEEP_AUDIT, LOCKED_LABEL } from "@/lib/deepAudit";
 import { evidenceLines } from "@/lib/evidence";
 import {
@@ -281,6 +283,7 @@ export function ReportView({
   result,
   actionItems,
   captionTexts,
+  channelId,
   studioWatchHours,
   deepAudit,
   focus,
@@ -292,6 +295,8 @@ export function ReportView({
   actionItems?: readonly ActionItem[];
   /** videoId → caption text loaded in this browser. Sent only when the creator clicks the AI button. */
   captionTexts?: Readonly<Record<string, string>>;
+  /** Used to fill in the channel URL in the appeal video plan. */
+  channelId?: string;
   /** Total watch hours of the Studio export, when one was added: prefills "Where you stand". */
   studioWatchHours?: number | null;
   /**
@@ -313,6 +318,13 @@ export function ReportView({
     [rows, riskFilter, format, focusIds],
   );
   const { summary } = result;
+
+  const [rejectionType, setRejectionType] = useState<RejectionType>("reused");
+  const [alreadyAppealed, setAlreadyAppealed] = useState(false);
+  const appeal = useMemo(
+    () => appealPlan(appealSummary({ channelTitle, channelId, uploads, result }), rejectionType, { alreadyAppealed }),
+    [channelTitle, channelId, uploads, result, rejectionType, alreadyAppealed],
+  );
 
   const [ai, setAi] = useState<AiState>({ status: "idle" });
   const aiRequest = useRef(0);
@@ -369,6 +381,7 @@ export function ReportView({
       generatedOn: new Date().toISOString().slice(0, 10),
       actionItems,
       ai: ai.status === "done" ? ai.analysis : null,
+      appeal,
     });
     const url = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" }));
     const a = document.createElement("a");
@@ -497,6 +510,14 @@ export function ReportView({
           </ol>
         )}
       </section>
+
+      <AppealPlanSection
+        plan={appeal}
+        rejectionType={rejectionType}
+        onRejectionType={setRejectionType}
+        alreadyAppealed={alreadyAppealed}
+        onAlreadyAppealed={setAlreadyAppealed}
+      />
 
       <section aria-labelledby="avoid-h" className="flex flex-col gap-2 rounded-2xl border border-border bg-surface p-4">
         <h3 id="avoid-h" className="text-lg font-semibold">

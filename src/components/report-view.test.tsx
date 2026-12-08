@@ -199,3 +199,17 @@ describe("ReportView", () => {
     expect(screen.getByText("No issues found")).toBeInTheDocument();
   });
 });
+
+describe("ReportView appeal plan", () => {
+  it("shows the appeal video plan and switches the policy wording", () => {
+    render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} channelId="UC1234567890" />);
+    const section = within(screen.getByRole("region", { name: "Appeal video plan" }));
+    expect(section.getByRole("heading", { name: "Appeal video plan" })).toBeInTheDocument();
+    expect(section.getByText(/https:\/\/www\.youtube\.com\/channel\/UC1234567890/)).toBeInTheDocument();
+    expect(section.getByText(/copied from other creators/)).toBeInTheDocument();
+    fireEvent.click(section.getByRole("radio", { name: "Inauthentic content" }));
+    expect(section.getByText(/mass-produced or repetitive videos/)).toBeInTheDocument();
+    expect(section.getByText(/Don't delete or make private any video before a first appeal/)).toBeInTheDocument();
+    expect(section.getByText(/not a guarantee/)).toBeInTheDocument();
+  });
+});

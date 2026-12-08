@@ -52,5 +52,5 @@ function Saved({
 }) {
   // Scans saved before the deep audit existed have no selection: show the suggested one.
   const selected = scan.deepAudit ?? defaultSelection(candidatesFrom(scan.uploads, result));
-  return <ReportView channelTitle={scan.channelTitle} uploads={scan.uploads} result={result} actionItems={actionItems} focus={focus} deepAudit={{ channelId: scan.channelId, selected }} />;
+  return <ReportView channelTitle={scan.channelTitle} uploads={scan.uploads} result={result} actionItems={actionItems} focus={focus} channelId={scan.channelId} deepAudit={{ channelId: scan.channelId, selected }} />;
 }
