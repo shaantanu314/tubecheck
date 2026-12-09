@@ -1,12 +1,14 @@
 import type { Db } from "mongodb";
+import { RISK_CONFIG } from "./risk";
 import {
-  fetchPlaylistUploads,
+  fetchChannelUploads,
   MAX_UPLOADS,
   parseChannelInput,
   resolveChannel,
   type Channel,
   type ChannelRef,
   type Upload,
+  type UploadCoverage,
   type YouTubeOptions,
 } from "./youtube";
 
@@ -17,6 +19,8 @@ export const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export type ChannelResult = {
   channel: Channel;
   uploads: Upload[];
+  /** What the lookup covered. Missing on results cached before it was recorded. */
+  coverage?: UploadCoverage;
   fetchedAt: string;
   cached: boolean;
 };
@@ -28,6 +32,7 @@ type CacheDoc = {
   /** Absent on documents cached before the About check existed. */
   description?: string;
   uploads: Upload[];
+  coverage?: UploadCoverage;
   fetchedAt: Date;
   handles?: string[];
 };
@@ -60,12 +65,13 @@ export function mongoChannelCache(db: Db, now: () => number = Date.now): Channel
           ...(typeof doc.description === "string" ? { description: doc.description } : {}),
         },
         uploads: doc.uploads,
+        ...(doc.coverage ? { coverage: doc.coverage } : {}),
         fetchedAt: doc.fetchedAt.toISOString(),
         cached: true,
       };
     },
     async set(result, handle) {
-      const { channel, uploads } = result;
+      const { channel, uploads, coverage } = result;
       await col.updateOne(
         { channelId: channel.channelId },
         {
@@ -74,6 +80,7 @@ export function mongoChannelCache(db: Db, now: () => number = Date.now): Channel
             uploadsPlaylistId: channel.uploadsPlaylistId,
             ...(typeof channel.description === "string" ? { description: channel.description } : {}),
             uploads,
+            ...(coverage ? { coverage } : {}),
             fetchedAt: new Date(result.fetchedAt),
           },
           ...(handle ? { $addToSet: { handles: normHandle(handle) } } : {}),
@@ -114,10 +121,15 @@ export async function getChannelWithUploads(
   await deps.beforeFetch?.();
 
   const channel = await resolveChannel(input, youtube);
-  const uploads = await fetchPlaylistUploads(channel.uploadsPlaylistId, max, youtube);
+  const { uploads, coverage } = await fetchChannelUploads(
+    channel.uploadsPlaylistId,
+    { max, topViewed: RISK_CONFIG.reviewerPicks },
+    youtube,
+  );
   const result: ChannelResult = {
     channel,
     uploads,
+    coverage,
     fetchedAt: new Date((deps.now ?? Date.now)()).toISOString(),
     cached: false,
   };

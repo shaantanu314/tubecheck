@@ -7,6 +7,7 @@ import {
   createQuotaLedger,
   formatIst,
   lookupUnits,
+  lookupUnitsFor,
   mongoQuotaStore,
   nextQuotaReset,
   pacificDay,
@@ -101,6 +102,13 @@ describe("helpers", () => {
     expect(lookupUnits(50)).toBe(3);
     expect(lookupUnits(51)).toBe(5);
     expect(lookupUnits(0)).toBe(3);
+  });
+
+  it("lookupUnitsFor counts the extra listing, statistics and older-video calls, and falls back to lookupUnits", () => {
+    expect(lookupUnitsFor(150)).toBe(lookupUnits(150));
+    expect(lookupUnitsFor(200, { total: 200, listed: 200, newest: 200, extra: 0 })).toBe(9);
+    expect(lookupUnitsFor(205, { total: 2500, listed: 1000, newest: 200, extra: 5 })).toBe(42);
+    expect(lookupUnitsFor(200, { total: 450, listed: 450, newest: 200, extra: 0 })).toBe(1 + 9 + 5 + 4);
   });
 });
 

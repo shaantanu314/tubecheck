@@ -18,7 +18,8 @@ export const SCAN_LIMITS = {
    * 512 MB: at most `maxBytesPerUser` per account, whatever a client sends.
    */
   maxBodyBytes: 800_000,
-  maxUploads: 200,
+  /** The newest 200 uploads plus up to a few older, all-time most viewed videos (see `fetchChannelUploads`). */
+  maxUploads: 220,
   descriptionChars: 600,
   /** Older scans of a channel beyond this many are removed when a new one is saved. */
   scansPerChannel: 5,
@@ -61,6 +62,7 @@ const uploadSchema = z.object({
   viewCount: z.number().min(0),
   thumbnailUrl: z.union([z.literal(""), z.string().max(300).startsWith("https://")]),
   isShort: z.boolean(),
+  older: z.boolean().optional(),
 });
 
 const reasonSchema = z.looseObject({
@@ -201,6 +203,7 @@ export function buildSaveScanInput(args: {
       viewCount: u.viewCount,
       thumbnailUrl: u.thumbnailUrl.startsWith("https://") ? cut(u.thumbnailUrl, 300) : "",
       isShort: u.isShort,
+      ...(u.older ? { older: true } : {}),
     })),
     result: args.result as unknown as SaveScanInput["result"],
     ...(args.deepAudit ? { deepAudit: args.deepAudit.slice(0, DEEP_AUDIT.size) } : {}),

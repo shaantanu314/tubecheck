@@ -57,6 +57,14 @@ describe("buildSaveScanInput / saveScanSchema", () => {
     expect(saveScanSchema.safeParse(withStep({ levelAfter: "extreme" })).success).toBe(false);
   });
 
+  it("accepts the newest 200 plus a few older most viewed videos, and keeps the older flag", () => {
+    const ok = input();
+    const many = Array.from({ length: 205 }, (_, i) => ({ ...ok.uploads[0], older: i >= 200 ? true : undefined }));
+    const parsed = saveScanSchema.safeParse({ ...ok, uploads: many });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.uploads.filter((u) => u.older)).toHaveLength(5);
+  });
+
   it("rejects bad ids, empty or oversized lists and malformed results", () => {
     const ok = input();
     expect(saveScanSchema.safeParse({ ...ok, channelId: "../etc" }).success).toBe(false);

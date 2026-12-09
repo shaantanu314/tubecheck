@@ -6,10 +6,11 @@ import { impactText, type ActionItem } from "./actionItems";
 import { appealPlan, appealPlanMarkdown, appealSummary, type AppealPlan } from "./appealPlan";
 import { BUCKET_STATUS_LABEL, bucketSummary } from "./bucketSummary";
 import { POLICY_BUCKETS } from "./policy";
+import { RISK_CONFIG } from "./risk";
 import { evidenceLines } from "./evidence";
 import type { Analysis } from "./aiTypes";
 import type { Level, PlanStep, RiskResult, SignalBreakdown, VideoRisk } from "./risk";
-import type { Upload } from "./youtube";
+import type { Upload, UploadCoverage } from "./youtube";
 
 export const DISCLAIMER =
   "Estimate based on YouTube's published policies. Not affiliated with YouTube; not a monetization decision.";
@@ -54,6 +55,21 @@ export function fixFirstText(risk: VideoRisk): string {
   const labels = fixFirst.map((id) => risk.breakdown.find((b) => b.signal === id)?.label ?? id);
   const list = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}` : labels[0];
   return `Fix ${list} first: could drop from ${LEVEL_LABEL[risk.level]} ${risk.score} to about ${LEVEL_LABEL[levelAfter]} ${scoreAfter}.`;
+}
+
+/**
+ * What the lookup covered, when it did not cover every video: "Scanned the newest 200 of 1,234 videos, plus your 5
+ * most viewed of all time." Empty when every public video was scanned or the lookup predates coverage.
+ */
+export function coverageText(coverage: UploadCoverage | undefined, topViewed: number = RISK_CONFIG.reviewerPicks): string {
+  if (!coverage || coverage.total <= coverage.newest) return "";
+  const n = (x: number) => x.toLocaleString("en-US");
+  const base = `Scanned the newest ${n(coverage.newest)} of ${n(coverage.total)} videos`;
+  // The most viewed are picked from the IDs listed, which is fewer than the total on very large channels.
+  const scope = coverage.listed < coverage.total ? ` of the newest ${n(coverage.listed)}` : "";
+  if (coverage.extra === 0) return `${base}. Your ${topViewed} most viewed${scope} are already among them.`;
+  if (coverage.extra >= topViewed) return `${base}, plus your ${topViewed} most viewed${scope || " of all time"}.`;
+  return `${base}, plus ${coverage.extra} older ${coverage.extra === 1 ? "video" : "videos"} from your ${topViewed} most viewed${scope || " of all time"}.`;
 }
 
 export function videoUrl(videoId: string): string {

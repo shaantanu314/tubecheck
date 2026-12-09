@@ -12,14 +12,14 @@ import { StudioImport } from "@/components/studio-import";
 import { candidatesFrom, defaultSelection, type Candidate } from "@/lib/deepAudit";
 import { scoreChannel, type CaptionMetrics, type RiskResult, type StudioMetrics } from "@/lib/risk";
 import type { TranscriptItem, TranscriptSource } from "@/lib/transcriptSources";
-import type { Channel, Upload } from "@/lib/youtube";
+import type { Channel, Upload, UploadCoverage } from "@/lib/youtube";
 
 /**
  * The /check flow: look up a channel (GET /api/channel), optionally add caption files and a Studio export
  * (both parsed in the browser), then score everything client-side and show the report.
  */
 
-type Lookup = { channel: Channel; uploads: Upload[] };
+type Lookup = { channel: Channel; uploads: Upload[]; coverage?: UploadCoverage };
 type Status = "idle" | "loading" | "error" | "loaded";
 
 const NETWORK_ERROR = "We couldn't reach Tube Check. Check your connection and try again.";
@@ -276,6 +276,7 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
               studioWatchHours={studioHours}
               deepAudit={{ channelId: lookup.channel.channelId, selected: deepAudit }}
               about={{ description: lookup.channel.description }}
+              coverage={lookup.coverage}
             />
           )}
           {report && (

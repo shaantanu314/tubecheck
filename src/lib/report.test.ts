@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildReportMarkdown,
+  coverageText,
   DISCLAIMER,
   estimateText,
   filterRows,
@@ -206,5 +207,31 @@ describe("Markdown export with the AI analysis", () => {
     expect(md).toContain("Retitle first.");
     expect(md).toContain("AI analysis (AI-written, check before acting): Reads like \\*template\\* output.");
     expect(md).toContain("- Name the topic.");
+  });
+});
+
+describe("coverageText", () => {
+  it("says nothing when every video was scanned or coverage is unknown", () => {
+    expect(coverageText(undefined)).toBe("");
+    expect(coverageText({ total: 150, listed: 150, newest: 150, extra: 0 })).toBe("");
+    expect(coverageText({ total: 200, listed: 200, newest: 200, extra: 0 })).toBe("");
+  });
+
+  it("names the newest scanned, the total and the all-time most viewed added", () => {
+    expect(coverageText({ total: 1234, listed: 1000, newest: 200, extra: 5 }, 5)).toBe(
+      "Scanned the newest 200 of 1,234 videos, plus your 5 most viewed of the newest 1,000.",
+    );
+    expect(coverageText({ total: 450, listed: 450, newest: 200, extra: 5 }, 5)).toBe(
+      "Scanned the newest 200 of 450 videos, plus your 5 most viewed of all time.",
+    );
+  });
+
+  it("handles most viewed videos that were already among the newest", () => {
+    expect(coverageText({ total: 450, listed: 450, newest: 200, extra: 2 }, 5)).toBe(
+      "Scanned the newest 200 of 450 videos, plus 2 older videos from your 5 most viewed of all time.",
+    );
+    expect(coverageText({ total: 450, listed: 450, newest: 200, extra: 0 }, 5)).toBe(
+      "Scanned the newest 200 of 450 videos. Your 5 most viewed are already among them.",
+    );
   });
 });

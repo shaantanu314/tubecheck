@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getChannelWithUploads, type ChannelCache } from "./channel";
-import { lookupUnits, type QuotaLedger } from "./quota";
+import { lookupUnitsFor, type QuotaLedger } from "./quota";
 import { clientIp, RateLimitError, type LookupLimiter } from "./rateLimit";
 import { YouTubeError } from "./youtube";
 
@@ -39,7 +39,7 @@ export async function handleChannelRequest(request: Request, deps: ChannelHandle
       beforeFetch: limiter ? () => checkLimit(limiter, ip) : undefined,
     });
     // Count what an uncached lookup spent against the day's YouTube quota (best effort: never fails the lookup).
-    if (quota && !result.cached) await quota.record(lookupUnits(result.uploads.length)).catch(() => undefined);
+    if (quota && !result.cached) await quota.record(lookupUnitsFor(result.uploads.length, result.coverage)).catch(() => undefined);
     return NextResponse.json(result);
   } catch (err) {
     if (err instanceof RateLimitError) {

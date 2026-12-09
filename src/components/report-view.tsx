@@ -14,6 +14,7 @@ import { DEEP_AUDIT, LOCKED_LABEL } from "@/lib/deepAudit";
 import { evidenceLines } from "@/lib/evidence";
 import {
   buildReportMarkdown,
+  coverageText,
   DISCLAIMER,
   estimateText,
   filterRows,
@@ -32,7 +33,7 @@ import {
 } from "@/lib/report";
 import { POLICY_BUCKETS } from "@/lib/policy";
 import type { Level, RiskResult, SignalBreakdown } from "@/lib/risk";
-import type { Upload } from "@/lib/youtube";
+import type { Upload, UploadCoverage } from "@/lib/youtube";
 
 /**
  * The report for one scored channel. Everything here is computed in the browser from `result`;
@@ -226,6 +227,7 @@ function VideoCard({ row, ai, locked = false }: { row: ReportRow; ai?: Analysis[
           <div className="flex flex-wrap items-center gap-2">
             <ScoreBadge level={risk.level} score={risk.score} />
             {upload.isShort && <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs text-muted">Short</span>}
+            {upload.older && <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs text-muted">Older video</span>}
             {risk.inReviewerSet && (
               <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs text-accent-text">Reviewer set</span>
             )}
@@ -289,6 +291,7 @@ export function ReportView({
   deepAudit,
   focus,
   about,
+  coverage,
 }: {
   channelTitle: string;
   uploads: readonly Upload[];
@@ -313,6 +316,8 @@ export function ReportView({
    * stored): the card then asks for a re-scan. Leave it out (saved reports) and no About card is shown.
    */
   about?: { description?: string };
+  /** What the lookup covered; when it didn't cover every video, the report says so above the reviewer set. */
+  coverage?: UploadCoverage;
 }) {
   const [riskFilter, setRiskFilter] = useState<RiskFilter>("all");
   const [format, setFormat] = useState<FormatFilter>("all");
@@ -545,6 +550,7 @@ export function ReportView({
 
       <div className="flex flex-col gap-3">
         <h3 className="text-lg font-semibold">Reviewer is likely to look at these first</h3>
+        {coverageText(coverage) ? <p className="text-sm text-muted">{coverageText(coverage)}</p> : null}
         {reviewer.length === 0 ? (
           <p className="text-sm text-muted">No videos picked.</p>
         ) : (
@@ -557,6 +563,7 @@ export function ReportView({
                   <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                     <ScoreBadge level={r.risk.level} score={r.risk.score} />
                     <span>{r.risk.reviewerReasons.join(", ")}</span>
+                    {r.upload.older ? <span className="rounded-full bg-surface-muted px-2 py-0.5">Older video</span> : null}
                   </div>
                 </div>
               </li>

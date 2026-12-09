@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import * as youtubeModule from "./youtube";
+import * as quotaModule from "./quota";
 import {
   YouTubeError,
   fetchPlaylistUploads,
@@ -263,5 +265,127 @@ describe("MAX_UPLOADS cap", () => {
     });
     await fetchPlaylistUploads("UUabcdefghijklmnopqrstuv", 5000, { apiKey: "k", fetch: f as unknown as typeof fetch });
     expect(pages).toHaveLength(4); // 4 pages x 50 = 200
+  });
+});
+
+describe("fetchChannelUploads: newest 200 plus all-time most viewed", () => {
+  const { MAX_UPLOADS, LIST_CAP, PARALLEL_CALLS, fetchChannelUploads } = youtubeModule;
+  const { lookupUnitsFor } = quotaModule;
+
+  /** A channel of `n` uploads, newest first (`v0000` is the newest). `views(i)` is the view count of upload i. */
+  function channelApi(n: number, views: (i: number) => number = () => 100) {
+    const id = (i: number) => `v${String(i).padStart(5, "0")}`;
+    const counts = { playlist: 0, statistics: 0, details: 0 };
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const f = vi.fn(async (input: string | URL | Request) => {
+      const u = new URL(String(input));
+      const p = u.searchParams;
+      if (u.pathname.endsWith("/playlistItems")) {
+        counts.playlist++;
+        const start = p.get("pageToken") ? Number(p.get("pageToken")) : 0;
+        const next = start + 50 < n ? String(start + 50) : undefined;
+        const items = Array.from({ length: Math.min(50, n - start) }, (_, k) => ({ contentDetails: { videoId: id(start + k) } }));
+        return json({ items, nextPageToken: next, pageInfo: { totalResults: n } });
+      }
+      const statsOnly = p.get("part") === "statistics";
+      if (statsOnly) counts.statistics++;
+      else counts.details++;
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 2));
+      inFlight--;
+      const wanted = p.get("id")!.split(",");
+      return json({
+        items: wanted.map((v) => {
+          const i = Number(v.slice(1));
+          return statsOnly
+            ? { id: v, statistics: { viewCount: String(views(i)) } }
+            : {
+                id: v,
+                snippet: { title: `T ${v}`, description: "", publishedAt: "2026-01-01T00:00:00Z", thumbnails: {} },
+                contentDetails: { duration: "PT10M" },
+                statistics: { viewCount: String(views(i)) },
+              };
+        }),
+      });
+    });
+    return { f, counts, id, maxInFlight: () => maxInFlight };
+  }
+
+  const opts = (f: typeof fetch) => ({ apiKey: KEY, fetch: f });
+
+  it("leaves channels with up to 200 uploads unchanged: the same calls as fetchPlaylistUploads, nothing older", async () => {
+    const api = channelApi(150, (i) => (i === 140 ? 9_000_000 : 100));
+    const r = await fetchChannelUploads("UUx", { topViewed: 5 }, opts(api.f));
+    expect(r.uploads).toHaveLength(150);
+    expect(r.uploads.some((u) => u.older)).toBe(false);
+    expect(r.coverage).toEqual({ total: 150, listed: 150, newest: 150, extra: 0 });
+    expect(api.counts).toEqual({ playlist: 3, statistics: 0, details: 3 });
+    expect(api.f).toHaveBeenCalledTimes(6);
+    expect(lookupUnitsFor(r.uploads.length, r.coverage)).toBe(1 + api.f.mock.calls.length);
+  });
+
+  it("adds the all-time top viewed videos to the newest 200 (top video at position 900 of 1,234)", async () => {
+    const api = channelApi(1234, (i) => (i === 900 ? 5_000_000 : i === 610 ? 400_000 : i === 20 ? 300_000 : 100 + (i % 7)));
+    const r = await fetchChannelUploads("UUx", { topViewed: 5 }, opts(api.f));
+    const ids = r.uploads.map((u) => u.videoId);
+    expect(ids.slice(0, MAX_UPLOADS)).toEqual(Array.from({ length: MAX_UPLOADS }, (_, i) => api.id(i)));
+    expect(ids).toContain(api.id(900));
+    expect(ids).toContain(api.id(610));
+    const older = r.uploads.filter((u) => u.older);
+    expect(older.map((u) => u.videoId)).toContain(api.id(900));
+    expect(older.every((u) => Number(u.videoId.slice(1)) >= MAX_UPLOADS)).toBe(true);
+    // v20 is among the all-time top 5 but already in the newest 200, so it is not added twice.
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(r.uploads.length).toBe(MAX_UPLOADS + older.length);
+    expect(older.length).toBeLessThanOrEqual(5);
+    // The 1,000-ID listing is capped: only 20 playlist pages are read.
+    expect(r.coverage.total).toBe(1234);
+    expect(r.coverage.listed).toBe(LIST_CAP);
+    expect(r.coverage.extra).toBe(older.length);
+    expect(api.counts.playlist).toBe(20);
+  });
+
+  it("cuts the ID listing off at 1,000 and never ranks videos beyond it", async () => {
+    const api = channelApi(2500, (i) => (i === 1800 ? 99_000_000 : i >= 700 && i < 705 ? 1_000_000 : 100 + (i % 11)));
+    const r = await fetchChannelUploads("UUx", { topViewed: 5 }, opts(api.f));
+    expect(r.coverage).toMatchObject({ total: 2500, listed: LIST_CAP, newest: MAX_UPLOADS, extra: 5 });
+    expect(r.uploads.map((u) => u.videoId)).not.toContain(api.id(1800));
+    expect(Math.max(...r.uploads.map((u) => Number(u.videoId.slice(1))))).toBeLessThan(LIST_CAP);
+  });
+
+  it.each([
+    [150, 7],
+    [450, 1 + 9 + 5 + 4 + 1],
+    [2500, 42],
+  ])("spends the quota lookupUnitsFor says for %i uploads (%i units, at most 45)", async (n, units) => {
+    // The five most viewed sit at the end of the listed IDs, so they are older videos that must be added.
+    const lastListed = Math.min(n, LIST_CAP);
+    const api = channelApi(n, (i) => (i >= lastListed - 5 && i < lastListed ? 1_000_000 : 100 + (i % 13)));
+    const r = await fetchChannelUploads("UUx", { topViewed: 5 }, opts(api.f));
+    // Every request here is one unit; resolveChannel's channels.list adds the first one.
+    expect(1 + api.f.mock.calls.length).toBe(units);
+    expect(lookupUnitsFor(r.uploads.length, r.coverage)).toBe(units);
+    expect(units).toBeLessThanOrEqual(45);
+  });
+
+  it("runs the videos.list calls with limited parallelism", async () => {
+    const api = channelApi(1000, (i) => 100 + (i % 5));
+    await fetchChannelUploads("UUx", { topViewed: 5 }, opts(api.f));
+    expect(api.maxInFlight()).toBeGreaterThan(1);
+    expect(api.maxInFlight()).toBeLessThanOrEqual(PARALLEL_CALLS);
+  });
+
+  it("does not look for older videos when asked for fewer than the newest 200 or no top viewed", async () => {
+    const small = channelApi(450);
+    const a = await fetchChannelUploads("UUx", { max: 60, topViewed: 5 }, opts(small.f));
+    expect(a.uploads).toHaveLength(60);
+    expect(a.coverage.extra).toBe(0);
+    expect(small.counts.statistics).toBe(0);
+    const none = channelApi(450);
+    const b = await fetchChannelUploads("UUx", { topViewed: 0 }, opts(none.f));
+    expect(b.uploads).toHaveLength(200);
+    expect(none.counts.statistics).toBe(0);
   });
 });

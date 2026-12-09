@@ -1,4 +1,5 @@
 import type { Db } from "mongodb";
+import type { UploadCoverage } from "./youtube";
 
 /**
  * Server only. A ledger of YouTube Data API quota units spent per Pacific-time day (the API's quota resets at
@@ -130,4 +131,16 @@ export function createQuotaLedger(opts: { store: QuotaStore; budget?: number; no
 /** Units a public lookup costs: channels.list (1), then one playlistItems and one videos.list call per 50 uploads. */
 export function lookupUnits(uploadCount: number): number {
   return 1 + 2 * Math.max(1, Math.ceil(uploadCount / 50));
+}
+
+/**
+ * Units one uncached lookup spent, given what it covered. Up to 200 uploads this is `lookupUnits`. Beyond that:
+ * channels.list (1) + one playlistItems call per 50 IDs listed + one statistics-only videos.list per 50 listed IDs
+ * past the newest 200 + one full videos.list per 50 of the newest + one more when older videos were added.
+ * At the 1,000-ID cap that is 1 + 20 + 16 + 4 + 1 = 42.
+ */
+export function lookupUnitsFor(uploadCount: number, coverage?: UploadCoverage): number {
+  if (!coverage || coverage.listed <= coverage.newest) return lookupUnits(uploadCount);
+  const { listed, newest, extra } = coverage;
+  return 1 + Math.ceil(listed / 50) + Math.ceil((listed - newest) / 50) + Math.ceil(newest / 50) + (extra > 0 ? 1 : 0);
 }

@@ -56,6 +56,20 @@ export type Upload = {
   viewCount: number;
   thumbnailUrl: string;
   isShort: boolean;
+  /** True for an old video that is outside the newest uploads and was added because it is among the all-time most viewed. */
+  older?: boolean;
+};
+
+/** How much of a channel's library a lookup covered. */
+export type UploadCoverage = {
+  /** All public uploads YouTube reports for the channel. */
+  total: number;
+  /** Upload IDs listed (at most `LIST_CAP`); the most viewed are chosen from these. */
+  listed: number;
+  /** Newest uploads fetched in full. */
+  newest: number;
+  /** Older, all-time most viewed videos fetched in full on top of the newest. */
+  extra: number;
 };
 
 export type ChannelRef =
@@ -82,6 +96,12 @@ const SHORT_MAX_SECONDS = 180;
  * Larger values are clamped so one caller can't ask for an unbounded, quota-hungry lookup.
  */
 export const MAX_UPLOADS = 200;
+
+/** Most upload IDs listed (1 unit per 50) to find the all-time most viewed videos of a larger channel. */
+export const LIST_CAP = 1000;
+
+/** At most this many `videos.list` calls run at once, so a 1,000-ID listing stays well inside the route's time limit. */
+export const PARALLEL_CALLS = 4;
 
 const INVALID_INPUT_MESSAGE =
   "Enter a channel URL (youtube.com/@handle or youtube.com/channel/UC…), an @handle, or a channel ID starting with UC.";
@@ -214,6 +234,7 @@ export async function resolveChannel(input: string, options: YouTubeOptions = {}
 type PlaylistItemsResponse = {
   items?: { contentDetails?: { videoId?: string } }[];
   nextPageToken?: string;
+  pageInfo?: { totalResults?: number };
 };
 
 type VideosResponse = {
@@ -298,4 +319,137 @@ export async function fetchPlaylistUploads(
     const u = byId.get(id);
     return u ? [u] : [];
   });
+}
+
+/** Runs `fn` over `items` with at most `limit` in flight, keeping the results in input order. */
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+const chunks = <T,>(items: readonly T[], size: number): T[][] =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
+
+function toUpload(v: NonNullable<VideosResponse["items"]>[number]): Upload {
+  const durationSec = parseIsoDuration(v.contentDetails?.duration);
+  const thumbs = v.snippet?.thumbnails ?? {};
+  return {
+    videoId: v.id,
+    title: v.snippet?.title ?? "",
+    description: v.snippet?.description ?? "",
+    publishedAt: v.snippet?.publishedAt ?? "",
+    durationSec,
+    viewCount: Number(v.statistics?.viewCount ?? 0) || 0,
+    thumbnailUrl: thumbs.high?.url ?? thumbs.medium?.url ?? thumbs.default?.url ?? "",
+    isShort: durationSec <= SHORT_MAX_SECONDS,
+  };
+}
+
+async function fetchDetails(ids: readonly string[], options: YouTubeOptions): Promise<Map<string, Upload>> {
+  const pages = await mapLimit(chunks(ids, PAGE_SIZE), PARALLEL_CALLS, (batch) =>
+    apiGet<VideosResponse>(
+      "videos",
+      { part: "snippet,contentDetails,statistics", id: batch.join(","), maxResults: String(PAGE_SIZE) },
+      options,
+    ),
+  );
+  const byId = new Map<string, Upload>();
+  for (const page of pages) for (const v of page.items ?? []) byId.set(v.id, toUpload(v));
+  return byId;
+}
+
+/**
+ * A channel's newest `MAX_UPLOADS` uploads in full, plus its all-time most viewed videos when it has more.
+ *
+ * Larger channels list up to `LIST_CAP` upload IDs, read view counts for the ones beyond the newest 200 with
+ * `part=statistics` only, and fetch full details for the `topViewed` most viewed of the whole list that the newest
+ * 200 don't already include (marked `older`). Cost: 1 unit per 50 IDs listed, 1 per 50 counted, 1 per 50 fetched in
+ * full, so at most 42 units for 1,000 IDs (see `lookupUnitsFor` in quota.ts). Channels with up to 200 uploads
+ * make exactly the calls `fetchPlaylistUploads` makes.
+ */
+export async function fetchChannelUploads(
+  uploadsPlaylistId: string,
+  opts: { max?: number; topViewed?: number } = {},
+  options: YouTubeOptions = {},
+): Promise<{ uploads: Upload[]; coverage: UploadCoverage }> {
+  const newestMax = Math.min(MAX_UPLOADS, Math.max(0, Math.floor(opts.max ?? MAX_UPLOADS)));
+  const topViewed = Math.max(0, Math.floor(opts.topViewed ?? 0));
+  // Only a full-size lookup goes looking for older videos; a caller asking for fewer gets exactly that many.
+  const listCap = topViewed > 0 && newestMax === MAX_UPLOADS ? LIST_CAP : newestMax;
+
+  const ids: string[] = [];
+  let pageToken: string | undefined;
+  let reported = 0;
+  let ended = false;
+  while (ids.length < listCap) {
+    const params: Record<string, string> = {
+      part: "contentDetails",
+      playlistId: uploadsPlaylistId,
+      maxResults: String(PAGE_SIZE),
+    };
+    if (pageToken) params.pageToken = pageToken;
+    const page = await apiGet<PlaylistItemsResponse>("playlistItems", params, options);
+    reported = Math.max(reported, page.pageInfo?.totalResults ?? 0);
+    for (const item of page.items ?? []) {
+      const id = item.contentDetails?.videoId;
+      if (id && ids.length < listCap) ids.push(id);
+    }
+    pageToken = page.nextPageToken;
+    if (!pageToken) {
+      ended = true;
+      break;
+    }
+  }
+  const total = ended ? ids.length : Math.max(reported, ids.length);
+
+  const newestIds = ids.slice(0, newestMax);
+  const restIds = ids.slice(newestMax);
+
+  // View counts for the listed videos beyond the newest 200: statistics only.
+  const restViews = new Map<string, number>();
+  if (topViewed > 0 && restIds.length > 0) {
+    const pages = await mapLimit(chunks(restIds, PAGE_SIZE), PARALLEL_CALLS, (batch) =>
+      apiGet<VideosResponse>("videos", { part: "statistics", id: batch.join(","), maxResults: String(PAGE_SIZE) }, options),
+    );
+    for (const page of pages) for (const v of page.items ?? []) restViews.set(v.id, Number(v.statistics?.viewCount ?? 0) || 0);
+  }
+
+  const details = await fetchDetails(newestIds, options);
+  const newest = newestIds.flatMap((id) => {
+    const u = details.get(id);
+    return u ? [u] : [];
+  });
+
+  let extras: Upload[] = [];
+  if (topViewed > 0 && restViews.size > 0) {
+    const ranked = ids
+      .map((id, index) => ({ id, index, views: details.get(id)?.viewCount ?? restViews.get(id) ?? 0 }))
+      .sort((a, b) => b.views - a.views || a.index - b.index)
+      .slice(0, topViewed)
+      .filter((r) => r.index >= newestMax)
+      .sort((a, b) => a.index - b.index);
+    if (ranked.length > 0) {
+      const full = await fetchDetails(
+        ranked.map((r) => r.id),
+        options,
+      );
+      extras = ranked.flatMap((r) => {
+        const u = full.get(r.id);
+        return u ? [{ ...u, older: true }] : [];
+      });
+    }
+  }
+
+  return {
+    uploads: [...newest, ...extras],
+    coverage: { total, listed: ids.length, newest: newest.length, extra: extras.length },
+  };
 }
