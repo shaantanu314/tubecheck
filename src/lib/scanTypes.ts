@@ -38,6 +38,7 @@ const SIGNALS = [
   "lowNarration",
   "uploadBurst",
   "aiPersonaSensitive",
+  "reusedMarkers",
 ] as const;
 
 const level = z.enum(["low", "medium", "high"]);

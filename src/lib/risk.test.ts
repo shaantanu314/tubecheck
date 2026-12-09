@@ -107,9 +107,11 @@ describe("scoreChannel", () => {
   });
 
   it("renormalises when captions are missing instead of treating them as zero", () => {
-    // Every available signal fires at full strength, so with the missing ones dropped the score is 100, not 65.
+    // Every available signal but one fires at full strength. The reused-content wording signal can always be
+    // checked and is clear here (15 of the 80 available points), so the score is about 81, not the 65 that
+    // treating the missing signals as zero would give.
     const { videos, summary } = scoreChannel({ uploads: templatedChannel() });
-    expect(videos[0].score).toBeGreaterThanOrEqual(90);
+    expect(videos[0].score).toBeGreaterThanOrEqual(80);
     expect(summary.inputsUsed).toEqual(["uploads"]);
     expect(summary.inputsNote).toMatch(/caption files/);
     expect(summary.inputsNote).toMatch(/Studio export/);
@@ -193,7 +195,7 @@ describe("scoreChannel", () => {
 
   it("exposes every weight in one config object", () => {
     expect(Object.keys(RISK_CONFIG.weights).sort()).toEqual(
-      ["aiPersonaSensitive", "descriptionBoilerplate", "durationUniformity", "lowNarration", "titleTemplate", "transcriptDuplicate", "uploadBurst"],
+      ["aiPersonaSensitive", "descriptionBoilerplate", "durationUniformity", "lowNarration", "reusedMarkers", "titleTemplate", "transcriptDuplicate", "uploadBurst"],
     );
   });
 });

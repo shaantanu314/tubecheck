@@ -34,6 +34,7 @@ const SIGNALS = [
   "lowNarration",
   "uploadBurst",
   "aiPersonaSensitive",
+  "reusedMarkers",
 ] as const satisfies readonly SignalId[];
 
 const requestVideoSchema = z.object({

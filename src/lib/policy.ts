@@ -62,7 +62,7 @@ export const POLICY_BUCKETS: readonly PolicyBucket[] = [
     ],
     source: POLICY_SOURCE,
     lastVerified: "2026-12-07",
-    signals: ["transcriptDuplicate", "lowNarration"],
+    signals: ["transcriptDuplicate", "lowNarration", "reusedMarkers"],
     checkYourself: [
       "Whether you own or have the right to every clip and track, and whether your commentary is what viewers come for.",
       "Whether your videos are mostly other people's footage with little added.",

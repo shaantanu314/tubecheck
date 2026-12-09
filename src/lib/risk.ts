@@ -29,7 +29,8 @@ export type SignalId =
   | "transcriptDuplicate"
   | "lowNarration"
   | "uploadBurst"
-  | "aiPersonaSensitive";
+  | "aiPersonaSensitive"
+  | "reusedMarkers";
 
 /** Topics that count as "sensitive" for the AI-persona signal. */
 export type SensitiveTopic = "health" | "finance" | "legal" | "politics";
@@ -45,6 +46,7 @@ export const RISK_CONFIG = {
     lowNarration: 10, // Almost no spoken words: footage or a compilation without commentary.
     uploadBurst: 10, // Many uploads in one day.
     aiPersonaSensitive: 15, // An AI voice, avatar or host giving advice on health, money, law or politics.
+    reusedMarkers: 15, // Title/description wording typical of compilations, music mixes and re-uploads.
   } satisfies Record<SignalId, number>,
   /** A title template only counts once this many titles share it. */
   titleTemplateMinGroup: 3,
@@ -87,6 +89,31 @@ export const RISK_CONFIG = {
     aiHostMarkers: [
       "AI voice", "AI-generated", "narrated by AI", "virtual host", "AI avatar", "AI host", "AI narrator", "AI presenter",
     ],
+  },
+  /**
+   * Reused-content markers in a video's title and description. Every entry is a regular-expression source, matched
+   * case-insensitively as whole words (a space in a phrase is written `\\s+`). Each distinct marker counts once.
+   */
+  reusedMarkers: {
+    /** Distinct markers at which the signal reaches full strength. */
+    fullAt: 3,
+    /** Strength is multiplied by this when the text also mentions commentary, a reaction or a review. */
+    commentaryFactor: 0.5,
+    compilation: ["compilation", "best\\s+moments", "top\\s+\\d+\\s+clips", "full\\s+episodes?", "highlights"],
+    /** Music-collection words, matched in the title (and "songs" in the description). They only count together with
+     * `minTrackLines` "Artist - Title" lines in the description, or when the title has at least two of them. */
+    music: ["mix", "playlist", "songs", "\\d+\\s+hours?"],
+    minTrackLines: 3,
+    /** Source-credit and disclaimer wording, matched in the title and description. */
+    credit: [
+      "credits?\\s+to",
+      "all\\s+rights\\s+(?:go|belong)\\s+to",
+      "no\\s+copyright\\s+infringement\\s+intended",
+      "fair\\s+use",
+      "copyright\\s+disclaimer",
+    ],
+    /** Words that say the video adds commentary. */
+    commentary: ["my\\s+reaction", "reacts?", "reacting", "reaction", "review", "commentary", "my\\s+take", "analysis", "breakdown"],
   },
   /** Score (0–100) at which a video becomes "medium" and "high". */
   levels: { medium: 30, high: 55 },
@@ -293,6 +320,11 @@ const TEXT: Record<SignalId, { label: string; headline: string; fix: string }> =
     headline: "AI voices or hosts give advice on health, money, law or politics",
     fix: "Have a real, named person present or review the advice, and cite your sources on screen and in the description.",
   },
+  reusedMarkers: {
+    label: "Reused-content wording",
+    headline: "Titles or descriptions use wording typical of compilations and re-uploads",
+    fix: "Add original commentary, narration or a story to the clips, or remove the video. A credit or disclaimer line does not make reused content allowed.",
+  },
 };
 
 const pct = (x: number) => Math.round(x * 100);
@@ -387,6 +419,47 @@ function sensitiveTopics(title: string, description: string): { topic: Sensitive
 function aiHostMarker(title: string, description: string): string | null {
   const text = `${title}\n${description}`;
   return AI_HOST_MATCHERS.find((m) => m.re.test(text))?.marker ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Reused-content markers (whole-word matching on the creator's own text)
+// ---------------------------------------------------------------------------
+
+type ReusedMarker = { kind: "compilation" | "music" | "credit"; phrase: string };
+
+const wholeWord = (source: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${source})(?![\\p{L}\\p{N}])`, "iu");
+const RM = RISK_CONFIG.reusedMarkers;
+const COMPILATION_MATCHERS = RM.compilation.map(wholeWord);
+const MUSIC_MATCHERS = RM.music.map(wholeWord);
+const CREDIT_MATCHERS = RM.credit.map(wholeWord);
+const COMMENTARY_MATCHER = wholeWord(RM.commentary.join("|"));
+/** "source: https://youtube.com/@name" or a youtu.be link. */
+const SOURCE_LINK = /(?<![\p{L}\p{N}])source\s*:\s*(?:https?:\/\/)?\S*(?:youtube\.com|youtu\.be)\S*/iu;
+/** "Artist - Title", optionally after a timestamp or track number. */
+const TRACK_LINE = /^\s*(?:\d{1,2}[:.]\d{2}(?:[:.]\d{2})?\s+|\d{1,3}[.)]\s+)?[^\n-]{2,60}\s[-–—]\s[^\n]{2,80}$/u;
+
+/** The distinct reused-content markers in a title and description, with the text that matched. */
+function reusedMarkers(title: string, description: string): { markers: ReusedMarker[]; commentary: boolean } {
+  const text = `${title}\n${description}`;
+  const markers: ReusedMarker[] = [];
+  const add = (kind: ReusedMarker["kind"], phrase: string | undefined) => {
+    if (phrase && !markers.some((m) => m.kind === kind && m.phrase.toLowerCase() === phrase.toLowerCase())) markers.push({ kind, phrase });
+  };
+  for (const re of COMPILATION_MATCHERS) add("compilation", text.match(re)?.[0]);
+  for (const re of CREDIT_MATCHERS) add("credit", text.match(re)?.[0]);
+  const link = text.match(SOURCE_LINK)?.[0];
+  if (link) add("credit", link.length > 60 ? `${link.slice(0, 59)}…` : link);
+
+  const trackLines = description.split(/\r?\n/).filter((l) => TRACK_LINE.test(l)).length;
+  const titleWords = MUSIC_MATCHERS.map((re) => title.match(re)?.[0]).filter((w): w is string => !!w);
+  if (trackLines >= RM.minTrackLines) {
+    // "songs" in the description counts only here, next to the track list.
+    const songs = MUSIC_MATCHERS.map((re) => description.match(re)?.[0]).find((w) => w?.toLowerCase() === "songs");
+    for (const w of songs ? [...titleWords, songs] : titleWords) add("music", w);
+  } else if (titleWords.length >= 2) {
+    for (const w of titleWords) add("music", w);
+  }
+  return { markers, commentary: COMMENTARY_MATCHER.test(text) };
 }
 
 // ---------------------------------------------------------------------------
@@ -518,6 +591,8 @@ export function avoidText(id: SignalId): string {
       return `Don't upload more than ${c.burst.minUploads - 1} videos in 24 hours.`;
     case "aiPersonaSensitive":
       return "Don't present an AI voice, avatar or host as the expert on health, money, law or politics: have a real, named person present or review the advice, and cite sources on screen and in the description.";
+    case "reusedMarkers":
+      return "Don't publish other people's clips or songs as compilations without commentary, and don't rely on \"credit to\", \"fair use\" or \"no copyright infringement intended\" lines: a disclaimer does not make reused content allowed. Add your own commentary, narration or story.";
   }
 }
 
@@ -644,6 +719,22 @@ function buildFinding(
         (sensitive > n ? ` (${sensitive} videos in all touch these topics).` : ".");
       break;
     }
+    case "reusedMarkers": {
+      const counts = new Map<string, { phrase: string; n: number }>();
+      for (const v of firedVideos) {
+        const ev = evidenceOf(v);
+        if (ev.signal !== "reusedMarkers") continue;
+        for (const m of ev.markers) {
+          const key = m.phrase.toLowerCase();
+          counts.set(key, { phrase: counts.get(key)?.phrase ?? m.phrase, n: (counts.get(key)?.n ?? 0) + 1 });
+        }
+      }
+      const top = [...counts.values()].sort((a, b) => b.n - a.n || (a.phrase.toLowerCase() < b.phrase.toLowerCase() ? -1 : 1))[0];
+      headline =
+        `${n} of your ${total} videos (${pct(n / (total || 1))}%) use wording typical of compilations and re-uploads` +
+        (top ? `; the most common is ${quote(top.phrase, 40)}.` : ".");
+      break;
+    }
   }
 
   const affected = firedVideos.map((v) => uploadsById.get(v.videoId)).filter((u): u is Upload => !!u);
@@ -685,6 +776,8 @@ export function scoreChannel(input: RiskInput): RiskResult {
   const uploadsById = new Map(uploads.map((u) => [u.videoId, u]));
   const durationUploads = uploads.filter((u) => u.durationSec > 0).length;
   const topicsByVideo = uploads.map((u) => sensitiveTopics(u.title, u.description));
+  const reusedByVideo = uploads.map((u) => reusedMarkers(u.title, u.description));
+  const reusedVideos = reusedByVideo.filter((r) => r.markers.length > 0).length;
   const sensitiveShare = uploads.length ? topicsByVideo.filter((t) => t.length > 0).length / uploads.length : 0;
   /** Unrounded numbers behind each video's score, for the channel plan. */
   const calcs = new Map<string, { exactPoints: Map<SignalId, number>; got: number; total: number }>();
@@ -795,6 +888,23 @@ export function scoreChannel(input: RiskInput): RiskResult {
           },
         });
       }
+    }
+
+    // Reused-content markers: titles and descriptions always exist, so this can always be checked.
+    available.add("reusedMarkers");
+    const reused = reusedByVideo[i];
+    if (reused.markers.length > 0) {
+      const base = clamp01(reused.markers.length / RISK_CONFIG.reusedMarkers.fullAt);
+      fired.set("reusedMarkers", {
+        strength: reused.commentary ? base * RISK_CONFIG.reusedMarkers.commentaryFactor : base,
+        evidence: {
+          signal: "reusedMarkers",
+          markers: reused.markers,
+          commentary: reused.commentary,
+          markedVideos: reusedVideos,
+          total: uploads.length,
+        },
+      });
     }
 
     // Caption-based signals, only for videos that have caption metrics.

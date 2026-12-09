@@ -75,6 +75,16 @@ export type Evidence =
       /** Videos on the channel that touch sensitive topics (including this one) and the channel's video count. */
       sensitiveVideos: number;
       total: number;
+    }
+  | {
+      signal: "reusedMarkers";
+      /** Distinct markers found in this video's title and description, with the text that matched. */
+      markers: { kind: "compilation" | "music" | "credit"; phrase: string }[];
+      /** True when the text also mentions commentary, a reaction or a review (the marker is then weighted lower). */
+      commentary: boolean;
+      /** Videos on the channel with at least one marker (including this one) and the channel's video count. */
+      markedVideos: number;
+      total: number;
     };
 
 // ---------------------------------------------------------------------------
@@ -169,6 +179,12 @@ export function messageFor(e: Evidence): string {
       const host = e.aiHost === "checkbox" ? "you told us your videos use an AI voice, avatar or host" : `its text mentions ${quote(e.marker ?? "an AI host", 30)}`;
       return `This video touches ${topics}, and ${host}. ${e.sensitiveVideos} of your ${e.total} videos are on sensitive topics.`;
     }
+    case "reusedMarkers": {
+      const found = joinList(e.markers.map((m) => quote(m.phrase, 40)));
+      const share = `${e.markedVideos} of your ${e.total} videos use wording like this.`;
+      const note = e.commentary ? " It also mentions commentary or a reaction, so this counts for less." : "";
+      return `Its title or description says ${found}, wording that is common on compilations and re-uploads. ${share}${note} This is a hint from the text, not a judgment of the video.`;
+    }
   }
 }
 
@@ -207,6 +223,8 @@ export function fixFor(e: Evidence): string {
     }
     case "aiPersonaSensitive":
       return "YouTube does not monetize AI personas that give advice on health, money, law or politics. Have a real, named person present or review the advice, and cite your sources on screen and in the description.";
+    case "reusedMarkers":
+      return "YouTube allows other people's clips only when you add something: commentary or critique over them, you on screen, or your own narration and story. A credit line, \"fair use\" note or \"no copyright infringement intended\" does not make reused content allowed. Add that original layer, or take the video down.";
   }
 }
 
@@ -246,6 +264,12 @@ export function evidenceLines(e: Evidence): string[] {
         ...e.topics.map((t) => `Sensitive topic: ${t.topic} (matched ${quote(t.term, 30)})`),
         e.aiHost === "checkbox" ? "AI host: you said your videos use one" : `AI host: found ${quote(e.marker ?? "", 30)} in this video's text`,
         `${e.sensitiveVideos} of ${e.total} videos touch sensitive topics`,
+      ];
+    case "reusedMarkers":
+      return [
+        ...e.markers.map((m) => `Found ${quote(m.phrase, 40)} (${m.kind === "credit" ? "source-credit or disclaimer wording" : m.kind === "music" ? "music-collection wording" : "compilation wording"})`),
+        ...(e.commentary ? ["Also mentions commentary, a reaction or a review"] : []),
+        `${e.markedVideos} of ${e.total} videos have markers like these`,
       ];
   }
 }
