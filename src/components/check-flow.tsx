@@ -275,6 +275,7 @@ export function CheckFlow({ initialInput = "" }: { initialInput?: string } = {})
               channelId={lookup.channel.channelId}
               studioWatchHours={studioHours}
               deepAudit={{ channelId: lookup.channel.channelId, selected: deepAudit }}
+              about={{ description: lookup.channel.description }}
             />
           )}
           {report && (

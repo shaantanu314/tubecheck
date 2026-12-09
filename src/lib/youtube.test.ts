@@ -75,14 +75,22 @@ describe("parseIsoDuration", () => {
 describe("resolveChannel", () => {
   const channelBody = {
     items: [
-      { id: UC, snippet: { title: "My Channel" }, contentDetails: { relatedPlaylists: { uploads: "UUabcdefghijklmnopqrstuv" } } },
+      { id: UC, snippet: { title: "My Channel", description: "About my channel" }, contentDetails: { relatedPlaylists: { uploads: "UUabcdefghijklmnopqrstuv" } } },
     ],
   };
 
   it("uses forHandle for handles and id for channel IDs", async () => {
     const f = vi.fn<typeof fetch>(async () => json(channelBody));
     const a = await resolveChannel("https://youtube.com/@MrBeast", { apiKey: KEY, fetch: f });
-    expect(a).toEqual({ channelId: UC, title: "My Channel", uploadsPlaylistId: "UUabcdefghijklmnopqrstuv" });
+    expect(a).toEqual({
+      channelId: UC,
+      title: "My Channel",
+      uploadsPlaylistId: "UUabcdefghijklmnopqrstuv",
+      description: "About my channel",
+    });
+    // Still the same single `channels.list` call with `snippet`: the About text costs no extra part or quota.
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(new URL(String(f.mock.calls[0][0])).searchParams.get("part")).toBe("snippet,contentDetails");
     expect(new URL(String(f.mock.calls[0][0])).searchParams.get("forHandle")).toBe("@MrBeast");
 
     await resolveChannel(UC, { apiKey: KEY, fetch: f });

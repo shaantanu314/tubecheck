@@ -43,6 +43,8 @@ export type Channel = {
   channelId: string;
   title: string;
   uploadsPlaylistId: string;
+  /** The channel's About text (from `snippet`, no extra quota). Missing on channels cached before it was stored. */
+  description?: string;
 };
 
 export type Upload = {
@@ -184,7 +186,7 @@ async function apiGet<T>(
 type ChannelsResponse = {
   items?: {
     id: string;
-    snippet?: { title?: string };
+    snippet?: { title?: string; description?: string };
     contentDetails?: { relatedPlaylists?: { uploads?: string } };
   }[];
 };
@@ -201,7 +203,12 @@ export async function resolveChannel(input: string, options: YouTubeOptions = {}
   if (!item) throw new YouTubeError("not_found");
   const uploads = item.contentDetails?.relatedPlaylists?.uploads;
   if (!uploads) throw new YouTubeError("not_found");
-  return { channelId: item.id, title: item.snippet?.title ?? "", uploadsPlaylistId: uploads };
+  return {
+    channelId: item.id,
+    title: item.snippet?.title ?? "",
+    uploadsPlaylistId: uploads,
+    description: item.snippet?.description ?? "",
+  };
 }
 
 type PlaylistItemsResponse = {

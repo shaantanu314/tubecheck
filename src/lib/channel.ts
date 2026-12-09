@@ -25,6 +25,8 @@ type CacheDoc = {
   channelId: string;
   title: string;
   uploadsPlaylistId: string;
+  /** Absent on documents cached before the About check existed. */
+  description?: string;
   uploads: Upload[];
   fetchedAt: Date;
   handles?: string[];
@@ -51,7 +53,12 @@ export function mongoChannelCache(db: Db, now: () => number = Date.now): Channel
       const doc = await col.findOne(filter);
       if (!doc) return null;
       return {
-        channel: { channelId: doc.channelId, title: doc.title, uploadsPlaylistId: doc.uploadsPlaylistId },
+        channel: {
+          channelId: doc.channelId,
+          title: doc.title,
+          uploadsPlaylistId: doc.uploadsPlaylistId,
+          ...(typeof doc.description === "string" ? { description: doc.description } : {}),
+        },
         uploads: doc.uploads,
         fetchedAt: doc.fetchedAt.toISOString(),
         cached: true,
@@ -65,6 +72,7 @@ export function mongoChannelCache(db: Db, now: () => number = Date.now): Channel
           $set: {
             title: channel.title,
             uploadsPlaylistId: channel.uploadsPlaylistId,
+            ...(typeof channel.description === "string" ? { description: channel.description } : {}),
             uploads,
             fetchedAt: new Date(result.fetchedAt),
           },

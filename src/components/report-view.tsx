@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
+import { AboutCard } from "@/components/about-card";
 import { AiPanel, AiVideoNote, type AiState } from "@/components/ai-analysis";
 import { AppealPlanSection } from "@/components/appeal-plan";
 import { YppStanding } from "@/components/ypp-standing";
@@ -287,6 +288,7 @@ export function ReportView({
   studioWatchHours,
   deepAudit,
   focus,
+  about,
 }: {
   channelTitle: string;
   uploads: readonly Upload[];
@@ -306,6 +308,11 @@ export function ReportView({
   deepAudit?: { channelId: string; selected: readonly string[] };
   /** Narrows "All videos" to the videos behind one dashboard metric. */
   focus?: { label: string; videoIds: readonly string[]; clearHref: string };
+  /**
+   * The channel's About text from the lookup. Pass `{}` when the lookup has none (a channel cached before About was
+   * stored): the card then asks for a re-scan. Leave it out (saved reports) and no About card is shown.
+   */
+  about?: { description?: string };
 }) {
   const [riskFilter, setRiskFilter] = useState<RiskFilter>("all");
   const [format, setFormat] = useState<FormatFilter>("all");
@@ -557,6 +564,8 @@ export function ReportView({
           </ul>
         )}
       </div>
+
+      {about ? <AboutCard description={about.description} uploads={uploads} /> : null}
 
       <div id="videos" className="flex scroll-mt-4 flex-col gap-3">
         <h3 className="text-lg font-semibold">All videos, riskiest first</h3>

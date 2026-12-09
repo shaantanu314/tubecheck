@@ -19,7 +19,7 @@ function youtubeFetch() {
   return vi.fn(async (input: string | URL | Request) => {
     const u = new URL(String(input));
     if (u.pathname.endsWith("/channels")) {
-      return json({ items: [{ id: UC, snippet: { title: "Chan" }, contentDetails: { relatedPlaylists: { uploads: "UUabcdefghijklmnopqrstuv" } } }] });
+      return json({ items: [{ id: UC, snippet: { title: "Chan", description: "About Chan" }, contentDetails: { relatedPlaylists: { uploads: "UUabcdefghijklmnopqrstuv" } } }] });
     }
     if (u.pathname.endsWith("/playlistItems")) return json({ items: [{ contentDetails: { videoId: "v1" } }] });
     return json({ items: [{ id: "v1", snippet: { title: "T", description: "D", publishedAt: "2026-01-01T00:00:00Z" }, contentDetails: { duration: "PT5M" }, statistics: { viewCount: "7" } }] });
@@ -47,6 +47,7 @@ describe("getChannelWithUploads", () => {
     expect(first.cached).toBe(false);
     expect(first.channel.channelId).toBe(UC);
     expect(first.uploads).toHaveLength(1);
+    expect(first.channel.description).toBe("About Chan");
     const calls = f.mock.calls.length;
     expect(calls).toBeGreaterThan(0);
 
@@ -91,5 +92,22 @@ describe.skipIf(!process.env.MONGODB_URI_TEST)("mongoChannelCache (DB)", () => {
     expect((await getChannelWithUploads(UC, deps)).cached).toBe(false);
     expect(f.mock.calls.length).toBeGreaterThan(calls);
     expect(await db.collection("channel_cache").countDocuments()).toBe(1);
+  });
+
+  it("stores the About text, and still loads cached documents written before it existed", async () => {
+    const db = testDb();
+    const now = Date.UTC(2026, 0, 1);
+    const cache = mongoChannelCache(db, () => now);
+    const deps = { cache, youtube: { apiKey: KEY, fetch: youtubeFetch() }, now: () => now };
+
+    await getChannelWithUploads(UC, deps);
+    expect((await cache.get({ kind: "id", value: UC }))?.channel.description).toBe("About Chan");
+
+    // An old document has no `description` field at all.
+    await db.collection("channel_cache").updateOne({ channelId: UC }, { $unset: { description: "" } });
+    const old = await cache.get({ kind: "id", value: UC });
+    expect(old?.cached).toBe(true);
+    expect(old?.channel.title).toBe("Chan");
+    expect(old?.channel.description).toBeUndefined();
   });
 });
