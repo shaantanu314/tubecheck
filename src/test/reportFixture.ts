@@ -43,6 +43,7 @@ const LABELS: Record<SignalId, string> = {
   uploadBurst: "Upload burst",
   aiPersonaSensitive: "AI persona on sensitive topics",
   reusedMarkers: "Reused-content wording",
+  shockTheme: "Repeated shock theme",
 };
 
 /** Only the title-template signal had data; it added `points` of the possible 100. */

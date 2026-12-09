@@ -85,7 +85,27 @@ export type Evidence =
       /** Videos on the channel with at least one marker (including this one) and the channel's video count. */
       markedVideos: number;
       total: number;
+    }
+  | {
+      signal: "shockTheme";
+      /** Themes found in this video's title, with the first matching word or phrase of each. */
+      themes: { theme: ShockThemeId; term: string }[];
+      /** A death word next to a capitalised name: reads like a (possibly made-up) celebrity death. */
+      celebrityDeath: boolean;
+      /** Videos on the channel whose titles use these themes (including this one) and the channel's video count. */
+      themedVideos: number;
+      total: number;
     };
+
+export type ShockThemeId = "death" | "disaster" | "violence" | "animal" | "framing";
+
+export const SHOCK_THEME_LABEL: Record<ShockThemeId, string> = {
+  death: "death or loss",
+  disaster: "disaster",
+  violence: "violence",
+  animal: "animals in distress",
+  framing: "shock framing",
+};
 
 // ---------------------------------------------------------------------------
 // Small formatters
@@ -179,6 +199,11 @@ export function messageFor(e: Evidence): string {
       const host = e.aiHost === "checkbox" ? "you told us your videos use an AI voice, avatar or host" : `its text mentions ${quote(e.marker ?? "an AI host", 30)}`;
       return `This video touches ${topics}, and ${host}. ${e.sensitiveVideos} of your ${e.total} videos are on sensitive topics.`;
     }
+    case "shockTheme": {
+      const themes = joinList(e.themes.map((t) => `${SHOCK_THEME_LABEL[t.theme]} (${quote(t.term, 30)})`));
+      const celeb = e.celebrityDeath ? "This title reads like a celebrity death; realistic fake deaths and disasters are explicitly not allowed. " : "";
+      return `${celeb}Its title uses ${themes}, and ${e.themedVideos} of your ${e.total} videos do the same, so the theme repeats across the channel. This is a title-level hint, not a judgment of the video.`;
+    }
     case "reusedMarkers": {
       const found = joinList(e.markers.map((m) => quote(m.phrase, 40)));
       const share = `${e.markedVideos} of your ${e.total} videos use wording like this.`;
@@ -223,6 +248,8 @@ export function fixFor(e: Evidence): string {
     }
     case "aiPersonaSensitive":
       return "YouTube does not monetize AI personas that give advice on health, money, law or politics. Have a real, named person present or review the advice, and cite your sources on screen and in the description.";
+    case "shockTheme":
+      return `Give each video a story arc with context and a payoff, label fiction as fiction, and stop repeating the same shock format across the channel.${e.celebrityDeath ? " Never present a made-up death or disaster as real." : ""}`;
     case "reusedMarkers":
       return "YouTube allows other people's clips only when you add something: commentary or critique over them, you on screen, or your own narration and story. A credit line, \"fair use\" note or \"no copyright infringement intended\" does not make reused content allowed. Add that original layer, or take the video down.";
   }
@@ -264,6 +291,12 @@ export function evidenceLines(e: Evidence): string[] {
         ...e.topics.map((t) => `Sensitive topic: ${t.topic} (matched ${quote(t.term, 30)})`),
         e.aiHost === "checkbox" ? "AI host: you said your videos use one" : `AI host: found ${quote(e.marker ?? "", 30)} in this video's text`,
         `${e.sensitiveVideos} of ${e.total} videos touch sensitive topics`,
+      ];
+    case "shockTheme":
+      return [
+        ...e.themes.map((t) => `Title theme: ${SHOCK_THEME_LABEL[t.theme]} (matched ${quote(t.term, 30)})`),
+        ...(e.celebrityDeath ? ["Reads like a celebrity death (death word next to a name)"] : []),
+        `${e.themedVideos} of ${e.total} videos have titles like this`,
       ];
     case "reusedMarkers":
       return [

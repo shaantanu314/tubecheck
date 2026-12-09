@@ -12,7 +12,9 @@ import {
   messageFor,
   quote,
   readablePattern,
+  SHOCK_THEME_LABEL,
   type Evidence,
+  type ShockThemeId,
   type VideoRef,
 } from "./evidence";
 import { boilerplateDetails, titleTemplate } from "./similarity";
@@ -30,7 +32,8 @@ export type SignalId =
   | "lowNarration"
   | "uploadBurst"
   | "aiPersonaSensitive"
-  | "reusedMarkers";
+  | "reusedMarkers"
+  | "shockTheme";
 
 /** Topics that count as "sensitive" for the AI-persona signal. */
 export type SensitiveTopic = "health" | "finance" | "legal" | "politics";
@@ -47,6 +50,7 @@ export const RISK_CONFIG = {
     uploadBurst: 10, // Many uploads in one day.
     aiPersonaSensitive: 15, // An AI voice, avatar or host giving advice on health, money, law or politics.
     reusedMarkers: 15, // Title/description wording typical of compilations, music mixes and re-uploads.
+    shockTheme: 10, // The same shock, disaster or death theme in many titles (a hint from titles only).
   } satisfies Record<SignalId, number>,
   /** A title template only counts once this many titles share it. */
   titleTemplateMinGroup: 3,
@@ -114,6 +118,35 @@ export const RISK_CONFIG = {
     ],
     /** Words that say the video adds commentary. */
     commentary: ["my\\s+reaction", "reacts?", "reacting", "reaction", "review", "commentary", "my\\s+take", "analysis", "breakdown"],
+  },
+  /**
+   * Repeated shock themes in titles. Terms are matched as whole words, case-insensitively unless listed in `exactCase`
+   * (so "RIP" doesn't match "rip"). The signal fires on a video only when its title has a theme AND the theme repeats:
+   * at least `minVideos` of the newest `recent` uploads, and at least `minShare` of them, have one. Never on one video alone.
+   */
+  shockTheme: {
+    recent: 50,
+    minVideos: 3,
+    /** Share of recent titles with a theme from which the signal fires, and the share at which it is at full strength. */
+    minShare: 0.3,
+    fullShare: 0.6,
+    /** Added to the strength of a title that reads like a celebrity death (a death word next to a name). */
+    celebrityBonus: 0.25,
+    themes: {
+      death: ["died", "dies", "passed away", "funeral", "dead", "death"],
+      disaster: ["tsunami", "earthquake", "explosion", "crash", "wildfire", "hurricane"],
+      violence: ["murder", "shooting", "stabbed", "killed", "massacre", "gunman"],
+      animal: ["rescue", "rescued", "trapped", "abandoned", "crying puppy", "dying"],
+      framing: ["you won't believe", "you will not believe"],
+    },
+    exactCase: { death: ["RIP"], framing: ["SHOCKING", "BREAKING"] },
+    /** Death words that, next to a capitalised name, make a title read like a celebrity death. */
+    celebrityDeathTerms: ["died", "dies", "passed away", "dead", "RIP"],
+    /** A title is "all caps" when it has at least `minWords` words of `minWordLetters`+ letters and all of them are upper case,
+     * so short acronyms (NASA, FBI, AI) don't count. */
+    caps: { minWordLetters: 4, minWords: 2 },
+    /** Capitalised words that don't make a name ("How To", "The Best"). */
+    notNames: ["The", "How", "To", "What", "Why", "When", "Who", "Top", "New", "Best", "You", "Your", "This", "That", "And", "Of", "In", "On", "At", "For", "With", "Is", "It", "A", "An"],
   },
   /** Score (0–100) at which a video becomes "medium" and "high". */
   levels: { medium: 30, high: 55 },
@@ -320,6 +353,11 @@ const TEXT: Record<SignalId, { label: string; headline: string; fix: string }> =
     headline: "AI voices or hosts give advice on health, money, law or politics",
     fix: "Have a real, named person present or review the advice, and cite your sources on screen and in the description.",
   },
+  shockTheme: {
+    label: "Repeated shock theme",
+    headline: "Many titles repeat the same shock, disaster or death theme",
+    fix: "Give each video a story arc, context and a payoff, label fiction as fiction, and stop repeating the same shock format.",
+  },
   reusedMarkers: {
     label: "Reused-content wording",
     headline: "Titles or descriptions use wording typical of compilations and re-uploads",
@@ -463,6 +501,51 @@ function reusedMarkers(title: string, description: string): { markers: ReusedMar
 }
 
 // ---------------------------------------------------------------------------
+// Repeated shock themes (title-level)
+// ---------------------------------------------------------------------------
+
+const SHOCK = RISK_CONFIG.shockTheme;
+const SHOCK_IDS = Object.keys(SHOCK.themes) as ShockThemeId[];
+const exactWord = (term: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, "u");
+const SHOCK_MATCHERS: { theme: ShockThemeId; term: string; re: RegExp }[] = SHOCK_IDS.flatMap((theme) => [
+  ...SHOCK.themes[theme].map((term) => ({ theme, term, re: phraseMatcher(term, false) })),
+  ...((SHOCK.exactCase as Partial<Record<ShockThemeId, readonly string[]>>)[theme] ?? []).map((term) => ({ theme, term, re: exactWord(term) })),
+]);
+const NAME_PAIR = /(?<![\p{L}\p{N}])(\p{Lu}\p{Ll}+)\s+(\p{Lu}\p{Ll}+)(?![\p{L}\p{N}])/gu;
+
+/** "WATCH THIS NOW", but not "How NASA and the FBI test rockets": only words of 4+ letters count. */
+function isAllCaps(title: string): boolean {
+  const long = (title.match(/\p{L}+/gu) ?? []).filter((w) => w.length >= SHOCK.caps.minWordLetters);
+  return long.length >= SHOCK.caps.minWords && long.every((w) => w === w.toUpperCase() && w !== w.toLowerCase());
+}
+
+/** Shock themes in a title (first matching term per theme), and whether it reads like a celebrity death. */
+function shockThemes(rawTitle: string): { themes: { theme: ShockThemeId; term: string }[]; celebrityDeath: boolean } {
+  const title = rawTitle.replace(/[\u2018\u2019]/g, "'");
+  const found = new Map<ShockThemeId, string>();
+  let death: string | null = null;
+  for (const m of SHOCK_MATCHERS) {
+    const hit = title.match(m.re)?.[0];
+    if (!hit) continue;
+    if (!found.has(m.theme)) found.set(m.theme, m.term);
+    if (m.theme === "death" && death === null && (SHOCK.celebrityDeathTerms as readonly string[]).includes(m.term)) death = hit;
+  }
+  if (!found.has("framing") && isAllCaps(title)) found.set("framing", "all-caps title");
+  // A name is two capitalised words in a row that aren't common title words, outside the death word itself.
+  let celebrityDeath = false;
+  if (death !== null) {
+    const rest = title.replace(death, " ");
+    for (const m of rest.matchAll(NAME_PAIR)) {
+      if (!(SHOCK.notNames as readonly string[]).includes(m[1]) && !(SHOCK.notNames as readonly string[]).includes(m[2])) {
+        celebrityDeath = true;
+        break;
+      }
+    }
+  }
+  return { themes: [...found].map(([theme, term]) => ({ theme, term })), celebrityDeath };
+}
+
+// ---------------------------------------------------------------------------
 // Scoring
 // ---------------------------------------------------------------------------
 
@@ -591,6 +674,10 @@ export function avoidText(id: SignalId): string {
       return `Don't upload more than ${c.burst.minUploads - 1} videos in 24 hours.`;
     case "aiPersonaSensitive":
       return "Don't present an AI voice, avatar or host as the expert on health, money, law or politics: have a real, named person present or review the advice, and cite sources on screen and in the description.";
+    case "shockTheme": {
+      const c = RISK_CONFIG.shockTheme;
+      return `Don't build many titles around the same death, disaster, violence or distress theme (we look at the newest ${c.recent} uploads and flag it when ${pct(c.minShare)}% or more share one), and never present a made-up death or disaster as real.`;
+    }
     case "reusedMarkers":
       return "Don't publish other people's clips or songs as compilations without commentary, and don't rely on \"credit to\", \"fair use\" or \"no copyright infringement intended\" lines: a disclaimer does not make reused content allowed. Add your own commentary, narration or story.";
   }
@@ -719,6 +806,23 @@ function buildFinding(
         (sensitive > n ? ` (${sensitive} videos in all touch these topics).` : ".");
       break;
     }
+    case "shockTheme": {
+      const byTheme = new Map<ShockThemeId, number>();
+      let celeb = 0;
+      for (const v of firedVideos) {
+        const ev = evidenceOf(v);
+        if (ev.signal !== "shockTheme") continue;
+        if (ev.celebrityDeath) celeb++;
+        for (const t of ev.themes) byTheme.set(t.theme, (byTheme.get(t.theme) ?? 0) + 1);
+      }
+      const top = [...byTheme].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
+      headline =
+        `${n} of your ${total} titles repeat shock themes` +
+        (top ? `, most often ${SHOCK_THEME_LABEL[top[0]]} (${top[1]} ${top[1] === 1 ? "title" : "titles"})` : "") +
+        (celeb > 0 ? `; ${celeb} read${celeb === 1 ? "s" : ""} like a celebrity death, which is not allowed when it is made up` : "") +
+        ". This is a title-level hint, not a judgment of the videos.";
+      break;
+    }
     case "reusedMarkers": {
       const counts = new Map<string, { phrase: string; n: number }>();
       for (const v of firedVideos) {
@@ -776,6 +880,15 @@ export function scoreChannel(input: RiskInput): RiskResult {
   const uploadsById = new Map(uploads.map((u) => [u.videoId, u]));
   const durationUploads = uploads.filter((u) => u.durationSec > 0).length;
   const topicsByVideo = uploads.map((u) => sensitiveTopics(u.title, u.description));
+  const shockByVideo = uploads.map((u) => shockThemes(u.title));
+  const recentUploads = [...uploads]
+    .sort((a, b) => (Date.parse(b.publishedAt) || 0) - (Date.parse(a.publishedAt) || 0) || (a.videoId < b.videoId ? -1 : 1))
+    .slice(0, SHOCK.recent);
+  const themeOf = new Map(uploads.map((u, k) => [u.videoId, shockByVideo[k].themes.length > 0]));
+  const recentThemed = recentUploads.filter((u) => themeOf.get(u.videoId)).length;
+  const shockShare = recentUploads.length ? recentThemed / recentUploads.length : 0;
+  const shockRepeats = recentThemed >= SHOCK.minVideos && shockShare >= SHOCK.minShare;
+  const shockVideos = shockByVideo.filter((s) => s.themes.length > 0).length;
   const reusedByVideo = uploads.map((u) => reusedMarkers(u.title, u.description));
   const reusedVideos = reusedByVideo.filter((r) => r.markers.length > 0).length;
   const sensitiveShare = uploads.length ? topicsByVideo.filter((t) => t.length > 0).length / uploads.length : 0;
@@ -904,6 +1017,16 @@ export function scoreChannel(input: RiskInput): RiskResult {
           markedVideos: reusedVideos,
           total: uploads.length,
         },
+      });
+    }
+
+    // Repeated shock themes: a title-level hint that only fires when the theme repeats across the channel.
+    available.add("shockTheme");
+    const shock = shockByVideo[i];
+    if (shock.themes.length > 0 && shockRepeats) {
+      fired.set("shockTheme", {
+        strength: clamp01(clamp01(shockShare / SHOCK.fullShare) + (shock.celebrityDeath ? SHOCK.celebrityBonus : 0)),
+        evidence: { signal: "shockTheme", themes: shock.themes, celebrityDeath: shock.celebrityDeath, themedVideos: shockVideos, total: uploads.length },
       });
     }
 

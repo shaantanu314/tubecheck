@@ -17,6 +17,7 @@ const SIGNAL_LABEL: Record<SignalId, string> = {
   uploadBurst: "Upload bursts",
   aiPersonaSensitive: "AI personas on sensitive topics",
   reusedMarkers: "Reused-content wording",
+  shockTheme: "Repeated shock themes",
 };
 
 export default function PolicyPage() {

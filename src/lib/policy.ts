@@ -85,7 +85,7 @@ export const POLICY_BUCKETS: readonly PolicyBucket[] = [
     ],
     source: POLICY_SOURCE,
     lastVerified: "2026-12-07",
-    signals: [],
+    signals: ["shockTheme"],
     checkYourself: [
       "Whether titles and thumbnails promise something the video does not deliver.",
       "Whether the same shocking or distressing theme repeats across many videos.",
