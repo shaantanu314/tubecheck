@@ -19,6 +19,8 @@ export type Answers = {
   realPerson: boolean | null;
   /** Is AI-made music (or voice) the main focus? */
   aiAudioFocus: boolean | null;
+  /** Set by "Ask the AI to look" when it rated the content borderline (or gave no usable answer) and the user hasn't answered. */
+  aiLookBorderline?: boolean;
 };
 
 export const EMPTY_ANSWERS: Answers = { role: null, mistakable: null, realPerson: null, aiAudioFocus: null };
@@ -104,6 +106,9 @@ function fromAnswers(rule: AiLabelRule, a: Answers): PlatformVerdict {
   }
 
   // fully-ai or edited-major: the rule turns on realism.
+  if (a.mistakable === null && a.aiLookBorderline) {
+    return make(rule, "unclear", "Unclear: the AI look rated it borderline. Treat it as realistic and disclose if you're unsure.");
+  }
   if (!answered(a)) {
     return make(rule, "unclear", "Answer all the questions above to get a verdict for AI-made or AI-changed visuals.");
   }
@@ -149,6 +154,8 @@ export function buildLabelCheckMarkdown(args: {
   summary: string;
   signals: ProvenanceSignals;
   answers: Answers;
+  /** Result of "Ask the AI to look", when the user ran it. One line in the export. */
+  aiLook?: { realism: string; reason: string; confidence: string; unclear?: boolean };
   generatedOn?: string;
 }): string {
   const { signals, answers } = args;
@@ -171,6 +178,14 @@ export function buildLabelCheckMarkdown(args: {
   lines.push(`- **Could be mistaken for real:** ${yn(answers.mistakable)}`);
   lines.push(`- **Real person saying or doing something they didn't:** ${yn(answers.realPerson)}`);
   lines.push(`- **AI music or voice is the focus:** ${yn(answers.aiAudioFocus)}`);
+  if (args.aiLook) {
+    const l = args.aiLook;
+    lines.push(
+      l.unclear
+        ? "- **AI look:** no clear answer (AI opinion, not a platform decision)"
+        : `- **AI look:** ${l.realism}, reason: ${escapeMd(l.reason)} (confidence ${l.confidence}; AI opinion, not a platform decision)`,
+    );
+  }
   lines.push("", "## Verdict per platform", "");
   lines.push("| Platform | Verdict | Why | Where to set it |", "| --- | --- | --- | --- |");
   for (const v of verdictsForAll(signals, answers)) {

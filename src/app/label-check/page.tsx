@@ -4,7 +4,7 @@ import { LabelCheck } from "@/components/label-check";
 export const metadata = {
   title: "AI label check — Tube Check",
   description:
-    "See which AI signals (C2PA Content Credentials, IPTC source type) your image, video or audio file carries and which tool wrote them. Read in your browser; the file never leaves your device.",
+    "See which AI signals (C2PA Content Credentials, IPTC source type) your image, video or audio file carries and which tool wrote them. Read in your browser; the file is never uploaded.",
 };
 
 export default function LabelCheckPage() {
@@ -14,7 +14,8 @@ export default function LabelCheckPage() {
       <p className="text-muted">
         YouTube and TikTok auto-label files that carry C2PA Content Credentials, and Instagram reads the IPTC
         <em> DigitalSourceType</em>. Drop a file to see, privately, which AI signals it carries and which tool put them
-        there. Your file is read in your browser and never uploaded.
+        there. Your file is read in your browser and never uploaded. The one optional step that sends anything is
+        “Ask the AI to look”, which sends up to 3 small pictures, only when you click it.
       </p>
       <p className="text-muted">
         Building a video from several AI clips? Drop the clips and your final export together (up to 30 files). Editing

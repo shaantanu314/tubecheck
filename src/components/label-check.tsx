@@ -2,6 +2,19 @@
 
 import { useId, useRef, useState } from "react";
 import { readFileSignals } from "@/lib/c2paBrowser";
+import { extractFrames, type Frames } from "@/lib/framesBrowser";
+import { frameSourceOf } from "@/lib/frames";
+import { requestRealism } from "@/lib/realismClient";
+import type { RealismKind, RealismResponse } from "@/lib/realismTypes";
+import {
+  BORDERLINE_ADVICE,
+  OPINION_NOTE,
+  REALISM_LABELS,
+  SEND_DISCLOSURE,
+  prefillAnswers,
+  toAiLook,
+  type AiLook as AiLookSummary,
+} from "@/lib/realismUi";
 import {
   EMPTY_ANSWERS,
   FOOTER_NOTE,
@@ -34,12 +47,16 @@ type Entry = {
   id: number;
   name: string;
   size: number;
+  /** The file handle, kept only so "Ask the AI to look" can take pictures from it when (and if) the user asks. */
+  file?: File;
   status: "reading" | "done" | "error";
   signals?: ProvenanceSignals;
   error?: string;
 };
 
 type ReadSignals = (file: File) => Promise<ProvenanceSignals>;
+type ExtractFrames = (file: File) => Promise<Frames>;
+type AskRealism = (images: readonly string[], kind: RealismKind) => Promise<RealismResponse>;
 
 const TRI_WORDS: Record<Tri, string> = { yes: "Yes", no: "No", "not-checked": "Not checked" };
 
@@ -217,9 +234,92 @@ function CopyButton({ build }: { build: () => string }) {
   );
 }
 
-/** What do I have to disclose, and where? Answers and results stay in this tab; nothing is saved or sent. */
-function Verdicts({ fileName, signals }: { fileName: string; signals: ProvenanceSignals }) {
+/**
+ * Opt-in "Ask the AI to look". The only step on this page that sends anything off the device: up to 3 small pictures
+ * taken in the browser, sent when (and only when) the button is clicked. The result is advice and pre-fills the
+ * questionnaire; the user's own answers always win.
+ */
+function AiLook({
+  file,
+  look,
+  onResult,
+  extract,
+  ask,
+}: {
+  file: File;
+  look: (AiLookSummary & { label: string }) | null;
+  onResult: (r: RealismResponse) => void;
+  extract: ExtractFrames;
+  ask: AskRealism;
+}) {
+  const [state, setState] = useState<"idle" | "working" | "error">("idle");
+  const [error, setError] = useState("");
+
+  async function run() {
+    setState("working");
+    setError("");
+    try {
+      const frames = await extract(file);
+      onResult(await ask(frames.images, frames.kind));
+      setState("idle");
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "The AI look didn't work this time. You can answer the question yourself.");
+      setState("error");
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface-muted p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={state === "working"}
+          onClick={() => void run()}
+          className="rounded-xl border border-border bg-surface px-4 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60"
+        >
+          {state === "working" ? "Looking…" : "Ask the AI to look (sends up to 3 small pictures)"}
+        </button>
+      </div>
+      <p className="text-xs text-muted">{SEND_DISCLOSURE}</p>
+      <div role="status" aria-live="polite">
+        {state === "error" && <p className="text-risk-high">{error}</p>}
+        {look && state !== "working" && (
+          <div className="flex flex-col gap-1">
+            <p className="font-medium">
+              {look.unclear ? "No clear answer" : look.label}
+              {!look.unclear && <span className="font-normal text-muted"> · {look.confidence} confidence</span>}
+            </p>
+            {!look.unclear && <p>{look.reason}</p>}
+            {(look.unclear || look.realism === "borderline") && <p>{BORDERLINE_ADVICE}</p>}
+            <p className="text-xs text-muted">
+              {OPINION_NOTE}.
+              {look.unclear || look.realism === "borderline"
+                ? " Your answers below are unchanged."
+                : " We pre-selected the matching answers below. Change them if you know better."}
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** What do I have to disclose, and where? Answers and results stay in this tab; only the optional AI look sends pictures. */
+function Verdicts({
+  fileName,
+  file,
+  signals,
+  extract,
+  ask,
+}: {
+  fileName: string;
+  file?: File;
+  signals: ProvenanceSignals;
+  extract: ExtractFrames;
+  ask: AskRealism;
+}) {
   const [answers, setAnswers] = useState<Answers>(EMPTY_ANSWERS);
+  const [look, setLook] = useState<AiLookSummary | null>(null);
   const uid = useId();
   const results = verdictsForAll(signals, answers);
 
@@ -228,6 +328,18 @@ function Verdicts({ fileName, signals }: { fileName: string; signals: Provenance
       <h4 id={`${uid}-h`} className="font-semibold">
         Do you need to disclose it?
       </h4>
+      {file && frameSourceOf(file) !== null && (
+        <AiLook
+          file={file}
+          look={look ? { ...look, label: REALISM_LABELS[look.realism] } : null}
+          extract={extract}
+          ask={ask}
+          onResult={(r) => {
+            setLook(toAiLook(r));
+            setAnswers((a) => prefillAnswers(a, r));
+          }}
+        />
+      )}
       <Questionnaire uid={uid} answers={answers} setAnswers={setAnswers} />
       <VerdictCards results={results} />
       <CopyButton
@@ -237,6 +349,7 @@ function Verdicts({ fileName, signals }: { fileName: string; signals: Provenance
             summary: summariseSignals(signals),
             signals,
             answers,
+            aiLook: look ?? undefined,
             generatedOn: new Date().toISOString().slice(0, 10),
           })
         }
@@ -313,7 +426,15 @@ function ProjectSummary({ files, finalId, onPickFinal }: { files: { id: number; 
   );
 }
 
-export function LabelCheck({ readSignals = readFileSignals }: { readSignals?: ReadSignals }) {
+export function LabelCheck({
+  readSignals = readFileSignals,
+  extract = extractFrames,
+  ask = requestRealism,
+}: {
+  readSignals?: ReadSignals;
+  extract?: ExtractFrames;
+  ask?: AskRealism;
+}) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [dragging, setDragging] = useState(false);
   // The person's choice of final export: an entry id, "none", or null for "pick the largest video for me".
@@ -346,7 +467,7 @@ export function LabelCheck({ readSignals = readFileSignals }: { readSignals?: Re
         added.push({ id, name: file.name, size: file.size, status: "error", error: problem });
         continue;
       }
-      added.push({ id, name: file.name, size: file.size, status: "reading" });
+      added.push({ id, name: file.name, size: file.size, file, status: "reading" });
       queue.current = queue.current.then(async () => {
         try {
           patch(id, { status: "done", signals: await readSignals(file) });
@@ -404,7 +525,11 @@ export function LabelCheck({ readSignals = readFileSignals }: { readSignals?: Re
           }}
         />
       </label>
-      <p className="text-sm font-medium text-accent-text">Your file never leaves your device.</p>
+      <p className="text-sm font-medium text-accent-text">Your file is read in your browser and never uploaded.</p>
+      <p className="text-sm text-muted">
+        The one optional step that sends anything is “Ask the AI to look”: it sends up to 3 small pictures taken from
+        your file, only when you click it.
+      </p>
 
       {projectMode && done.length > 0 && (
         <ProjectSummary
@@ -434,7 +559,7 @@ export function LabelCheck({ readSignals = readFileSignals }: { readSignals?: Re
                 {e.status === "error" && <p className="text-sm text-risk-high">{e.error}</p>}
                 {e.status === "done" && e.signals && <Result signals={e.signals} />}
               </div>
-              {e.status === "done" && e.signals && !projectMode && <Verdicts fileName={e.name} signals={e.signals} />}
+              {e.status === "done" && e.signals && !projectMode && <Verdicts fileName={e.name} file={e.file} signals={e.signals} extract={extract} ask={ask} />}
             </li>
           ))}
         </ul>

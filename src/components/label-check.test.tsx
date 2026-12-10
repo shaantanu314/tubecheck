@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LabelCheck } from "./label-check";
 import { buildSignals, parseManifestStore } from "@/lib/provenance";
+import type { RealismResponse } from "@/lib/realismTypes";
 
 afterEach(cleanup);
 
@@ -28,9 +29,10 @@ function pick(files: File[]) {
 }
 
 describe("<LabelCheck />", () => {
-  it("says the file never leaves the device and accepts the listed types", () => {
+  it("says the file is never uploaded, names the one optional step that sends pictures, and accepts the listed types", () => {
     render(<LabelCheck readSignals={vi.fn()} />);
-    expect(screen.getByText("Your file never leaves your device.")).toBeInTheDocument();
+    expect(screen.getByText("Your file is read in your browser and never uploaded.")).toBeInTheDocument();
+    expect(screen.getByText(/The one optional step that sends anything is “Ask the AI to look”/)).toBeInTheDocument();
     const accept = document.querySelector('input[type="file"]')?.getAttribute("accept") ?? "";
     for (const ext of ["jpg", "jpeg", "png", "webp", "heic", "avif", "mp4", "mov", "m4a", "mp3", "wav"]) {
       expect(accept).toContain(`.${ext}`);
@@ -211,5 +213,112 @@ describe("<LabelCheck /> project check", () => {
     pick([bySize("clip.mp4", 5)]);
     await screen.findByRole("heading", { name: "Do you need to disclose it?" });
     expect(screen.queryByRole("heading", { name: "Project summary" })).toBeNull();
+  });
+});
+
+describe("<LabelCheck /> Ask the AI to look", () => {
+  const frames = { kind: "video-frame" as const, images: ["data:image/jpeg;base64,AAAA", "data:image/jpeg;base64,BBBB", "data:image/jpeg;base64,CCCC"] };
+  const answer = (over: Partial<RealismResponse> = {}): RealismResponse => ({
+    realism: "photorealistic",
+    mistakableForReal: true,
+    hasRealisticPerson: false,
+    reason: "A street scene with natural light and shadows.",
+    confidence: "medium",
+    unclear: false,
+    ...over,
+  });
+
+  async function open(file: File, ask: ReturnType<typeof vi.fn>, extract = vi.fn().mockResolvedValue(frames)) {
+    render(<LabelCheck readSignals={vi.fn().mockResolvedValue(buildSignals(null, null))} extract={extract as never} ask={ask as never} />);
+    pick([file]);
+    await screen.findByRole("heading", { name: "Do you need to disclose it?" });
+    return extract;
+  }
+  const clip = () => new File(["x"], "clip.mp4", { type: "video/mp4" });
+  const cards = () => within(screen.getByRole("list", { name: "Verdict per platform" })).getAllByRole("listitem");
+  const button = () => screen.getByRole("button", { name: "Ask the AI to look (sends up to 3 small pictures)" });
+
+  it("sends nothing until the button is clicked, and says exactly what is sent", async () => {
+    const ask = vi.fn();
+    const extract = await open(clip(), ask);
+    expect(screen.getByText(/Sends up to 3 small pictures \(downscaled to 768 px or less\).*Not the file, not the audio, not the file name\..*one step on this page that leaves your device/)).toBeInTheDocument();
+    expect(extract).not.toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("is not offered for audio files (no pictures to take)", async () => {
+    await open(new File(["x"], "song.mp3", { type: "audio/mpeg" }), vi.fn());
+    expect(screen.queryByRole("button", { name: /Ask the AI to look/ })).toBeNull();
+  });
+
+  it("shows the result card and pre-selects the answers, which the user can still change", async () => {
+    const ask = vi.fn().mockResolvedValue(answer());
+    await open(clip(), ask);
+    fireEvent.click(screen.getByRole("radio", { name: "Fully AI-generated" }));
+    fireEvent.click(button());
+    expect(await screen.findByText("Looks real")).toBeInTheDocument();
+    expect(screen.getByText("A street scene with natural light and shadows.")).toBeInTheDocument();
+    expect(screen.getByText(/AI opinion, not a platform decision/)).toBeInTheDocument();
+    expect(ask).toHaveBeenCalledWith(frames.images, "video-frame");
+    const yes = screen.getAllByRole("radio", { name: "Yes" });
+    const no = screen.getAllByRole("radio", { name: "No" });
+    expect(yes[0]).toBeChecked(); // mistakable
+    expect(no[1]).toBeChecked(); // real person
+    fireEvent.click(no[2]); // audio focus
+    for (const card of cards()) expect(within(card).getByText("You need to disclose")).toBeInTheDocument();
+    // the user overrules the AI: the verdict follows the final answer
+    fireEvent.click(screen.getAllByRole("radio", { name: "No" })[0]);
+    for (const card of cards()) expect(within(card).getByText("No label needed")).toBeInTheDocument();
+  });
+
+  it("clearly stylised pre-selects No / No", async () => {
+    await open(clip(), vi.fn().mockResolvedValue(answer({ realism: "stylised", mistakableForReal: false })));
+    fireEvent.click(button());
+    expect(await screen.findByText("Clearly stylised")).toBeInTheDocument();
+    expect(screen.getAllByRole("radio", { name: "No" })[0]).toBeChecked();
+    expect(screen.getAllByRole("radio", { name: "No" })[1]).toBeChecked();
+  });
+
+  it("borderline leaves the question unanswered and the verdict says to treat it as realistic", async () => {
+    await open(clip(), vi.fn().mockResolvedValue(answer({ realism: "borderline", confidence: "low" })));
+    fireEvent.click(screen.getByRole("radio", { name: "Fully AI-generated" }));
+    fireEvent.click(button());
+    expect(await screen.findByText("Borderline")).toBeInTheDocument();
+    expect(screen.getAllByText(/treat it as realistic and disclose if you're unsure/i).length).toBeGreaterThan(1);
+    for (const r of screen.getAllByRole("radio", { name: /^(Yes|No)$/ })) expect(r).not.toBeChecked();
+    for (const card of cards()) expect(within(card).getByText("Unclear")).toBeInTheDocument();
+    expect(screen.queryByText(/change the (image|picture|video)/i)).toBeNull();
+  });
+
+  it("shows a clear message when the call fails, and the questionnaire still works", async () => {
+    await open(clip(), vi.fn().mockRejectedValue(new Error("The AI look isn't switched on right now. You can answer the question yourself.")));
+    fireEvent.click(button());
+    expect(await screen.findByText(/isn't switched on right now/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Fully AI-generated" }));
+    expect(screen.getAllByRole("radio", { name: "Yes" })[0]).not.toBeDisabled();
+    expect(button()).not.toBeDisabled();
+  });
+
+  it("explains an undecodable video", async () => {
+    const extract = vi.fn().mockRejectedValue(new Error("This browser can't open this file to take pictures from it."));
+    const ask = vi.fn();
+    await open(clip(), ask, extract);
+    fireEvent.click(button());
+    expect(await screen.findByText(/can't open this file to take pictures/)).toBeInTheDocument();
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("adds one AI look line to the Markdown export", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await open(clip(), vi.fn().mockResolvedValue(answer({ realism: "borderline", reason: "Soft focus, hard to tell." })));
+    fireEvent.click(button());
+    await screen.findByText("Borderline");
+    fireEvent.click(screen.getByRole("button", { name: "Copy as Markdown" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const md = writeText.mock.calls[0][0] as string;
+    expect(md.split("\n").filter((l) => l.includes("**AI look:**"))).toEqual([
+      "- **AI look:** borderline, reason: Soft focus, hard to tell. (confidence medium; AI opinion, not a platform decision)",
+    ]);
   });
 });

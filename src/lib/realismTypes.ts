@@ -57,6 +57,14 @@ export function splitDataUrl(url: string): { mime: "image/jpeg" | "image/webp"; 
   return m ? { mime: m[1] as "image/jpeg" | "image/webp", base64: m[2] } : null;
 }
 
+/** Base64 to bytes without Buffer, so this module also works in the browser. */
+export function decodeBase64(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 /**
  * Reads width and height from the file header (JPEG or WebP), without decoding the picture.
  * Returns null when the bytes aren't a JPEG/WebP we can read.
@@ -110,7 +118,7 @@ export function checkImages(images: readonly string[]): string | null {
     const parts = splitDataUrl(url);
     if (!parts) return "images must be JPEG or WebP data URLs";
     if (base64DecodedBytes(parts.base64) > REALISM_LIMITS.maxImageBytes) return "each image must be 300 KB or smaller";
-    const size = imageSize(Buffer.from(parts.base64, "base64"), parts.mime);
+    const size = imageSize(decodeBase64(parts.base64), parts.mime);
     if (!size || size.width < 1 || size.height < 1) return "images must be valid JPEG or WebP files";
     if (Math.max(size.width, size.height) > REALISM_LIMITS.maxLongEdge) return "each image must be 768 px or smaller on its long edge";
   }
