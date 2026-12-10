@@ -28,6 +28,7 @@ import {
   type Verdict,
 } from "@/lib/aiLabelVerdict";
 import { MAX_PROJECT_FILES, buildProjectMarkdown, defaultFinalIndex, projectVerdict, type ProjectFile } from "@/lib/projectCheck";
+import { HowToSayIt } from "./how-to-say-it";
 import {
   ACCEPT_ATTRIBUTE,
   NO_SIGNALS_MESSAGE,
@@ -342,6 +343,7 @@ function Verdicts({
       )}
       <Questionnaire uid={uid} answers={answers} setAnswers={setAnswers} />
       <VerdictCards results={results} />
+      <HowToSayIt answers={answers} results={results} />
       <CopyButton
         build={() =>
           buildLabelCheckMarkdown({
@@ -420,6 +422,7 @@ function ProjectSummary({ files, finalId, onPickFinal }: { files: { id: number; 
       <Questionnaire uid={uid} answers={answers} setAnswers={setAnswers} />
       <p className="text-sm text-muted">The strictest verdict across all files wins, for each platform.</p>
       <VerdictCards results={result.platforms} />
+      <HowToSayIt answers={answers} results={result.platforms} />
       <CopyButton build={() => buildProjectMarkdown({ files: projectFiles, answers, generatedOn: new Date().toISOString().slice(0, 10) })} />
       <p className="text-xs text-muted">{FOOTER_NOTE}</p>
     </section>
