@@ -99,10 +99,10 @@ type ChatResponse = {
   usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; total_tokens?: unknown };
 };
 
-const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+export const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
 
 /** Pulls the JSON object out of a reply that may be wrapped in a code fence or have text around it. */
-function extractJson(text: string): unknown {
+export function extractJson(text: string): unknown {
   const trimmed = text.trim();
   const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
   const candidate = fenced ? fenced[1] : trimmed;

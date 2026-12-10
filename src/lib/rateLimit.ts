@@ -137,3 +137,27 @@ export function createUserLimiter(opts: {
     },
   };
 }
+
+/**
+ * Daily cap only, counted under `<scope>:day:` so it is the very same counter as the one createLookupLimiter keeps for
+ * that scope. Lets a second route (for example /api/realism) share the AI budget without touching the first route's
+ * per-IP counters.
+ */
+export function createDailyLimiter(opts: {
+  store: CounterStore;
+  scope: string;
+  cap: number;
+  now?: () => number;
+}): { check(): Promise<void> } {
+  const { store, scope, cap, now = Date.now } = opts;
+  return {
+    async check() {
+      const t = now();
+      const dayStart = Math.floor(t / DAY_MS) * DAY_MS;
+      const dayCount = await store.increment(`${scope}:day:${dayStart}`, new Date(dayStart + 2 * DAY_MS));
+      if (dayCount > cap) {
+        throw new RateLimitError("Daily limit reached, try again tomorrow", Math.max(1, Math.ceil((dayStart + DAY_MS - t) / 1000)));
+      }
+    },
+  };
+}
