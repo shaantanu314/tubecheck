@@ -128,3 +128,88 @@ describe("<LabelCheck /> verdicts", () => {
     expect(await screen.findByText("Copied.")).toBeInTheDocument();
   });
 });
+
+describe("<LabelCheck /> project check", () => {
+  const stripped = buildSignals(null, null);
+  const bySize = (name: string, bytes: number) => new File([new Uint8Array(bytes)], name, { type: "video/mp4" });
+  const reader = (map: Record<string, typeof veo>) => vi.fn(async (f: File) => map[f.name] ?? stripped);
+
+  async function openProject() {
+    const read = reader({ "clip1.mp4": veo, "clip2.mp4": veo });
+    render(<LabelCheck readSignals={read} />);
+    pick([bySize("clip1.mp4", 10), bySize("clip2.mp4", 20), bySize("export.mp4", 500)]);
+    await screen.findByRole("heading", { name: "Project summary" });
+    return read;
+  }
+
+  it("picks the largest video as the final export and warns when it dropped the AI metadata", async () => {
+    await openProject();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Your export dropped the AI metadata from 2 source clips. Platforms can still detect these clips (e.g. via SynthID), so you should still disclose.",
+    );
+    expect(screen.getByRole("radio", { name: "export.mp4" })).toBeChecked();
+    expect(screen.getByText("Source clips").nextSibling).toHaveTextContent("2");
+    expect(screen.getByText("Sources with AI signals").nextSibling).toHaveTextContent("2: Google C2PA Core Generator Library (2)");
+    expect(screen.getByText("Final export still has them").nextSibling).toHaveTextContent("No");
+  });
+
+  it("asks the questions once for the whole project and shows one strictest verdict per platform", async () => {
+    await openProject();
+    // role + 3 yes/no questions + the final-export picker
+    expect(screen.getAllByRole("group")).toHaveLength(5);
+    expect(screen.queryAllByRole("heading", { name: "Do you need to disclose it?" })).toHaveLength(1);
+    const cards = within(screen.getByRole("list", { name: "Verdict per platform" })).getAllByRole("listitem");
+    expect(cards).toHaveLength(4);
+    expect(within(cards[0]).getByText("Will be auto-labelled, and the label is permanent")).toBeInTheDocument();
+  });
+
+  it("lets the person change the final export, and clears the warning when no export is chosen", async () => {
+    await openProject();
+    fireEvent.click(screen.getByRole("radio", { name: "None, they are all sources" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Final export still has them").nextSibling).toHaveTextContent("No final export chosen");
+    fireEvent.click(screen.getByRole("radio", { name: "clip2.mp4" }));
+    // clip2 carries the AI signal, so now only clip1 and export are sources and the export (clip2) still has it.
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Final export still has them").nextSibling).toHaveTextContent("Yes");
+  });
+
+  it("copies the project summary as Markdown", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await openProject();
+    fireEvent.click(screen.getByRole("button", { name: "Copy as Markdown" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const md = writeText.mock.calls[0][0] as string;
+    expect(md).toContain("# Tube Check AI label project check");
+    expect(md).toContain("clip1.mp4");
+    expect(md).toContain("Your export dropped the AI metadata from 2 source clips");
+  });
+
+  it("reads files one at a time and accepts at most 30", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const read = vi.fn(async () => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 0));
+      inFlight--;
+      return stripped;
+    });
+    render(<LabelCheck readSignals={read} />);
+    pick(Array.from({ length: 31 }, (_, i) => bySize(`f${i + 1}.mp4`, i + 1)));
+    expect(await screen.findByText(/Only 30 files at a time/)).toBeInTheDocument();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(30));
+    await waitFor(() => expect(screen.queryByText("Reading…")).toBeNull());
+    expect(maxInFlight).toBe(1);
+    expect(read).not.toHaveBeenCalledWith(expect.objectContaining({ name: "f31.mp4" }));
+  });
+
+  it("shows no project summary for a single file", async () => {
+    render(<LabelCheck readSignals={vi.fn().mockResolvedValue(veo)} />);
+    pick([bySize("clip.mp4", 5)]);
+    await screen.findByRole("heading", { name: "Do you need to disclose it?" });
+    expect(screen.queryByRole("heading", { name: "Project summary" })).toBeNull();
+  });
+});

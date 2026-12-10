@@ -136,7 +136,7 @@ export function verdictsForAll(signals: ProvenanceSignals, answers: Answers): Pl
   return PLATFORM_ORDER.map((p) => verdict(signals, answers, p));
 }
 
-function escapeMd(text: string): string {
+export function escapeMd(text: string): string {
   return text.replace(/\s+/g, " ").trim().replace(/([\\`*_[\]<>|~])/g, "\\$1");
 }
 

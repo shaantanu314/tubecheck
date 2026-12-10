@@ -16,6 +16,11 @@ export default function LabelCheckPage() {
         <em> DigitalSourceType</em>. Drop a file to see, privately, which AI signals it carries and which tool put them
         there. Your file is read in your browser and never uploaded.
       </p>
+      <p className="text-muted">
+        Building a video from several AI clips? Drop the clips and your final export together (up to 30 files). Editing
+        usually strips the AI metadata, so the project summary tells you when your export no longer carries what the
+        clips did.
+      </p>
       <LabelCheck />
       <Link href="/" className="font-medium text-link underline underline-offset-4">
         Back to home

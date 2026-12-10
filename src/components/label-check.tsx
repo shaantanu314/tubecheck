@@ -11,8 +11,10 @@ import {
   verdictsForAll,
   type Answers,
   type AiRole,
+  type PlatformVerdict,
   type Verdict,
 } from "@/lib/aiLabelVerdict";
+import { MAX_PROJECT_FILES, buildProjectMarkdown, defaultFinalIndex, projectVerdict, type ProjectFile } from "@/lib/projectCheck";
 import {
   ACCEPT_ATTRIBUTE,
   NO_SIGNALS_MESSAGE,
@@ -31,6 +33,7 @@ import {
 type Entry = {
   id: number;
   name: string;
+  size: number;
   status: "reading" | "done" | "error";
   signals?: ProvenanceSignals;
   error?: string;
@@ -114,34 +117,10 @@ function YesNo({
   );
 }
 
-/** What do I have to disclose, and where? Answers and results stay in this tab; nothing is saved or sent. */
-function Verdicts({ fileName, signals }: { fileName: string; signals: ProvenanceSignals }) {
-  const [answers, setAnswers] = useState<Answers>(EMPTY_ANSWERS);
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
-  const uid = useId();
-  const results = verdictsForAll(signals, answers);
-
-  async function copy() {
-    const md = buildLabelCheckMarkdown({
-      fileName,
-      summary: summariseSignals(signals),
-      signals,
-      answers,
-      generatedOn: new Date().toISOString().slice(0, 10),
-    });
-    try {
-      await navigator.clipboard.writeText(md);
-      setCopyState("copied");
-    } catch {
-      setCopyState("failed");
-    }
-  }
-
+/** The four questions about the finished video. Answers stay in this tab; nothing is saved or sent. */
+function Questionnaire({ uid, answers, setAnswers }: { uid: string; answers: Answers; setAnswers: React.Dispatch<React.SetStateAction<Answers>> }) {
   return (
-    <section aria-labelledby={`${uid}-h`} className="mt-4 flex flex-col gap-4 border-t border-border pt-4">
-      <h4 id={`${uid}-h`} className="font-semibold">
-        Do you need to disclose it?
-      </h4>
+    <>
       <p className="text-sm text-muted">Four quick questions. Nothing you answer is saved or sent anywhere.</p>
 
       <fieldset className="flex flex-col gap-1">
@@ -179,43 +158,156 @@ function Verdicts({ fileName, signals }: { fileName: string; signals: Provenance
         value={answers.aiAudioFocus}
         onChange={(v) => setAnswers((a) => ({ ...a, aiAudioFocus: v }))}
       />
+    </>
+  );
+}
 
-      <ul className="grid gap-3 sm:grid-cols-2" aria-label="Verdict per platform">
-        {results.map((v) => (
-          <li key={v.platform} className="flex flex-col gap-2 rounded-xl border border-border bg-surface-muted p-3 text-sm">
-            <div className="flex items-center justify-between gap-2">
-              <h5 className="font-semibold">{v.name}</h5>
-              <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${VERDICT_STYLE[v.verdict]}`}>
-                {VERDICT_LABELS[v.verdict]}
-              </span>
-            </div>
-            <p>{v.reason}</p>
-            <p className="text-muted">
-              <span className="font-medium text-foreground">Where to set it:</span> {v.toggle}
-            </p>
-            <p className="text-xs text-muted">
-              Checked {v.lastVerified} ·{" "}
-              <a href={v.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-link underline underline-offset-4">
-                Source
-              </a>
-            </p>
-          </li>
-        ))}
-      </ul>
+function VerdictCards({ results }: { results: readonly (PlatformVerdict & { fromFiles?: string[] })[] }) {
+  return (
+    <ul className="grid gap-3 sm:grid-cols-2" aria-label="Verdict per platform">
+      {results.map((v) => (
+        <li key={v.platform} className="flex flex-col gap-2 rounded-xl border border-border bg-surface-muted p-3 text-sm">
+          <div className="flex items-center justify-between gap-2">
+            <h5 className="font-semibold">{v.name}</h5>
+            <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${VERDICT_STYLE[v.verdict]}`}>{VERDICT_LABELS[v.verdict]}</span>
+          </div>
+          <p>{v.reason}</p>
+          {v.fromFiles && v.fromFiles.length > 0 && (
+            <p className="break-words text-xs text-muted">Strictest verdict from: {v.fromFiles.join(", ")}</p>
+          )}
+          <p className="text-muted">
+            <span className="font-medium text-foreground">Where to set it:</span> {v.toggle}
+          </p>
+          <p className="text-xs text-muted">
+            Checked {v.lastVerified} ·{" "}
+            <a href={v.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-link underline underline-offset-4">
+              Source
+            </a>
+          </p>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={() => void copy()}
-          className="rounded-xl border border-border bg-surface px-4 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
-          Copy as Markdown
-        </button>
-        <span role="status" className="text-sm text-muted">
-          {copyState === "copied" && "Copied."}
-          {copyState === "failed" && "Couldn't copy. Your browser blocked clipboard access."}
-        </span>
-      </div>
+function CopyButton({ build }: { build: () => string }) {
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(build());
+      setCopyState("copied");
+    } catch {
+      setCopyState("failed");
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <button
+        type="button"
+        onClick={() => void copy()}
+        className="rounded-xl border border-border bg-surface px-4 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      >
+        Copy as Markdown
+      </button>
+      <span role="status" className="text-sm text-muted">
+        {copyState === "copied" && "Copied."}
+        {copyState === "failed" && "Couldn't copy. Your browser blocked clipboard access."}
+      </span>
+    </div>
+  );
+}
+
+/** What do I have to disclose, and where? Answers and results stay in this tab; nothing is saved or sent. */
+function Verdicts({ fileName, signals }: { fileName: string; signals: ProvenanceSignals }) {
+  const [answers, setAnswers] = useState<Answers>(EMPTY_ANSWERS);
+  const uid = useId();
+  const results = verdictsForAll(signals, answers);
+
+  return (
+    <section aria-labelledby={`${uid}-h`} className="mt-4 flex flex-col gap-4 border-t border-border pt-4">
+      <h4 id={`${uid}-h`} className="font-semibold">
+        Do you need to disclose it?
+      </h4>
+      <Questionnaire uid={uid} answers={answers} setAnswers={setAnswers} />
+      <VerdictCards results={results} />
+      <CopyButton
+        build={() =>
+          buildLabelCheckMarkdown({
+            fileName,
+            summary: summariseSignals(signals),
+            signals,
+            answers,
+            generatedOn: new Date().toISOString().slice(0, 10),
+          })
+        }
+      />
+      <p className="text-xs text-muted">{FOOTER_NOTE}</p>
+    </section>
+  );
+}
+
+/**
+ * Several files at once: one is the final export, the rest are the sources it was built from. Editing strips
+ * C2PA, so the summary checks the sources and the export together. Everything stays in this tab.
+ */
+function ProjectSummary({ files, finalId, onPickFinal }: { files: { id: number; name: string; signals: ProvenanceSignals }[]; finalId: number | null; onPickFinal: (id: number | "none") => void }) {
+  const [answers, setAnswers] = useState<Answers>(EMPTY_ANSWERS);
+  const uid = useId();
+  const projectFiles: ProjectFile[] = files.map((f) => ({ name: f.name, role: f.id === finalId ? "final" : "source", signals: f.signals }));
+  const result = projectVerdict(projectFiles, answers);
+
+  return (
+    <section aria-labelledby={`${uid}-h`} className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-4">
+      <h3 id={`${uid}-h`} className="text-lg font-semibold">
+        Project summary
+      </h3>
+
+      <fieldset className="flex flex-col gap-1">
+        <legend className="text-sm font-medium">Which file is the final export?</legend>
+        <div className="flex flex-col gap-1 text-sm">
+          {files.map((f) => (
+            <label key={f.id} className="inline-flex items-start gap-2">
+              <input type="radio" name={`${uid}-final`} className="mt-1" checked={finalId === f.id} onChange={() => onPickFinal(f.id)} />
+              <span className="min-w-0 break-words">{f.name}</span>
+            </label>
+          ))}
+          <label className="inline-flex items-start gap-2">
+            <input type="radio" name={`${uid}-final`} className="mt-1" checked={finalId === null} onChange={() => onPickFinal("none")} />
+            <span>None, they are all sources</span>
+          </label>
+        </div>
+        <p className="text-xs text-muted">The largest video is picked for you. Every other file counts as a source clip.</p>
+      </fieldset>
+
+      <dl className="flex flex-col gap-2 text-sm">
+        <Row label="Source clips">{result.sourceCount}</Row>
+        <Row label="Sources with AI signals">
+          {result.sourcesWithAi === 0
+            ? "None"
+            : `${result.sourcesWithAi}: ${result.aiTools.map((t) => `${t.tool} (${t.count})`).join(", ")}`}
+        </Row>
+        <Row label="Final export still has them">
+          {result.finalHasAi === null ? "No final export chosen" : result.finalHasAi ? "Yes" : "No"}
+        </Row>
+      </dl>
+
+      {result.warning && (
+        <p role="alert" className="rounded-xl border border-risk-high p-3 text-sm font-medium text-risk-high">
+          {result.warning}
+        </p>
+      )}
+      {result.untrustedAiSources > 0 && (
+        <p className="text-sm text-muted">
+          {result.untrustedAiSources} of those {result.untrustedAiSources === 1 ? "sources is" : "sources are"} signed by someone who isn&rsquo;t on the C2PA trust list, so a platform may not read{" "}
+          {result.untrustedAiSources === 1 ? "its" : "their"} credentials.
+        </p>
+      )}
+
+      <h4 className="font-semibold">Do you need to disclose it?</h4>
+      <Questionnaire uid={uid} answers={answers} setAnswers={setAnswers} />
+      <p className="text-sm text-muted">The strictest verdict across all files wins, for each platform.</p>
+      <VerdictCards results={result.platforms} />
+      <CopyButton build={() => buildProjectMarkdown({ files: projectFiles, answers, generatedOn: new Date().toISOString().slice(0, 10) })} />
       <p className="text-xs text-muted">{FOOTER_NOTE}</p>
     </section>
   );
@@ -224,6 +316,8 @@ function Verdicts({ fileName, signals }: { fileName: string; signals: Provenance
 export function LabelCheck({ readSignals = readFileSignals }: { readSignals?: ReadSignals }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [dragging, setDragging] = useState(false);
+  // The person's choice of final export: an entry id, "none", or null for "pick the largest video for me".
+  const [finalChoice, setFinalChoice] = useState<number | "none" | null>(null);
   const nextId = useRef(1);
   // Files are read one at a time so a big batch doesn't hold several files in memory at once.
   const queue = useRef<Promise<void>>(Promise.resolve());
@@ -237,14 +331,22 @@ export function LabelCheck({ readSignals = readFileSignals }: { readSignals?: Re
     const files = Array.from(list);
     if (files.length === 0) return;
     const added: Entry[] = [];
+    // `entries` is the list as of this render; files added in the same event count too.
+    const room = Math.max(0, MAX_PROJECT_FILES - entries.length);
+    let accepted = 0;
     for (const file of files) {
       const id = nextId.current++;
-      const problem = validateLabelFile(file);
-      if (problem) {
-        added.push({ id, name: file.name, status: "error", error: problem });
+      if (accepted >= room) {
+        added.push({ id, name: file.name, size: file.size, status: "error", error: `Only ${MAX_PROJECT_FILES} files at a time. Remove a file to add this one.` });
         continue;
       }
-      added.push({ id, name: file.name, status: "reading" });
+      accepted++;
+      const problem = validateLabelFile(file);
+      if (problem) {
+        added.push({ id, name: file.name, size: file.size, status: "error", error: problem });
+        continue;
+      }
+      added.push({ id, name: file.name, size: file.size, status: "reading" });
       queue.current = queue.current.then(async () => {
         try {
           patch(id, { status: "done", signals: await readSignals(file) });
@@ -254,6 +356,16 @@ export function LabelCheck({ readSignals = readFileSignals }: { readSignals?: Re
       });
     }
     setEntries((prev) => [...prev, ...added]);
+  }
+
+  const projectMode = entries.length >= 2;
+  const done = entries.flatMap((e) => (e.status === "done" && e.signals ? [{ id: e.id, name: e.name, size: e.size, signals: e.signals }] : []));
+  // An explicit pick wins; if that file was removed, fall back to the largest video again.
+  let finalId: number | null = null;
+  if (finalChoice !== "none") {
+    const picked = typeof finalChoice === "number" ? done.find((d) => d.id === finalChoice) : undefined;
+    const i = defaultFinalIndex(done);
+    finalId = picked?.id ?? (i === null ? null : done[i].id);
   }
 
   return (
@@ -279,7 +391,7 @@ export function LabelCheck({ readSignals = readFileSignals }: { readSignals?: Re
         }`}
       >
         <span className="font-medium">Drop an image, video or audio file, or click to choose</span>
-        <span className="text-sm text-muted">jpg, png, webp, heic, avif, mp4, mov, m4a, mp3 or wav, up to 1 GB each</span>
+        <span className="text-sm text-muted">jpg, png, webp, heic, avif, mp4, mov, m4a, mp3 or wav, up to 1 GB each. Drop up to 30 to check a whole project.</span>
         <input
           id={inputId}
           type="file"
@@ -293,6 +405,14 @@ export function LabelCheck({ readSignals = readFileSignals }: { readSignals?: Re
         />
       </label>
       <p className="text-sm font-medium text-accent-text">Your file never leaves your device.</p>
+
+      {projectMode && done.length > 0 && (
+        <ProjectSummary
+          files={done}
+          finalId={finalId}
+          onPickFinal={setFinalChoice}
+        />
+      )}
 
       {entries.length > 0 && (
         <ul className="flex flex-col gap-4" aria-label="Results">
@@ -314,7 +434,7 @@ export function LabelCheck({ readSignals = readFileSignals }: { readSignals?: Re
                 {e.status === "error" && <p className="text-sm text-risk-high">{e.error}</p>}
                 {e.status === "done" && e.signals && <Result signals={e.signals} />}
               </div>
-              {e.status === "done" && e.signals && <Verdicts fileName={e.name} signals={e.signals} />}
+              {e.status === "done" && e.signals && !projectMode && <Verdicts fileName={e.name} signals={e.signals} />}
             </li>
           ))}
         </ul>
