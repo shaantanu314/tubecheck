@@ -22,6 +22,7 @@ describe("<Hero>", () => {
     expect(screen.getByText(/before you apply or appeal/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /check my channel/i })).toHaveAttribute("href", "/check");
     expect(screen.getByRole("link", { name: /see how it works/i })).toHaveAttribute("href", "/#how-it-works");
+    expect(screen.getByRole("link", { name: /see an example report/i })).toHaveAttribute("href", "/example");
     expect(screen.getByText("Your captions stay in your browser unless you ask for AI analysis.")).toBeInTheDocument();
   });
 

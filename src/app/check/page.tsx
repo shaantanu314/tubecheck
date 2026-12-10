@@ -26,7 +26,11 @@ export default function CheckPage(props: Props) {
         <Link href="/policy" className="font-medium text-link underline underline-offset-4">
           see what each rule means and what we can&rsquo;t check
         </Link>
-        .
+        .{" "}
+        <Link href="/example" className="font-medium text-link underline underline-offset-4">
+          See an example report
+        </Link>{" "}
+        first if you want to know what you will get.
       </p>
       <EmailDecoder />
       <Suspense fallback={<p className="text-muted">Loading…</p>}>

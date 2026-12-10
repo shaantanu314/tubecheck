@@ -199,6 +199,12 @@ export function Hero() {
                 See how it works
               </Link>
             </div>
+            <p className="text-sm text-muted">
+              <Link href="/example" className="font-medium text-link underline underline-offset-4">
+                See an example report
+              </Link>{" "}
+              for a made-up channel, no sign-in needed.
+            </p>
             <p className="text-sm text-muted">Your captions stay in your browser unless you ask for AI analysis.</p>
             <p className="text-sm text-muted">
               Posting AI-made video or images?{" "}

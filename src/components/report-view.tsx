@@ -315,6 +315,7 @@ export function ReportView({
   focus,
   about,
   coverage,
+  hideAi = false,
 }: {
   channelTitle: string;
   uploads: readonly Upload[];
@@ -341,6 +342,8 @@ export function ReportView({
   about?: { description?: string };
   /** What the lookup covered; when it didn't cover every video, the report says so above the reviewer set. */
   coverage?: UploadCoverage;
+  /** Leaves out the AI analysis panel (the /example report makes no network calls at all). */
+  hideAi?: boolean;
 }) {
   const [riskFilter, setRiskFilter] = useState<RiskFilter>("all");
   const [format, setFormat] = useState<FormatFilter>("all");
@@ -507,7 +510,7 @@ export function ReportView({
 
       <YppStanding studioWatchHours={studioWatchHours} />
 
-      <AiPanel state={ai} videoCount={sendCount} captionCount={captionCount} deepAudit={!!deepAudit} onRun={() => void runAi()} />
+      {hideAi ? null : <AiPanel state={ai} videoCount={sendCount} captionCount={captionCount} deepAudit={!!deepAudit} onRun={() => void runAi()} />}
 
       <RulesSection result={result} rows={rows} />
 
