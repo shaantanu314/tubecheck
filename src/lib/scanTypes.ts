@@ -41,6 +41,7 @@ const SIGNALS = [
   "aiPersonaSensitive",
   "reusedMarkers",
   "shockTheme",
+  "thumbnailTemplate",
 ] as const;
 
 const level = z.enum(["low", "medium", "high"]);
@@ -63,6 +64,7 @@ const uploadSchema = z.object({
   thumbnailUrl: z.union([z.literal(""), z.string().max(300).startsWith("https://")]),
   isShort: z.boolean(),
   older: z.boolean().optional(),
+  thumbHash: z.string().regex(/^[0-9a-f]{16}$/).optional(),
 });
 
 const reasonSchema = z.looseObject({
@@ -204,6 +206,7 @@ export function buildSaveScanInput(args: {
       thumbnailUrl: u.thumbnailUrl.startsWith("https://") ? cut(u.thumbnailUrl, 300) : "",
       isShort: u.isShort,
       ...(u.older ? { older: true } : {}),
+      ...(u.thumbHash && /^[0-9a-f]{16}$/.test(u.thumbHash) ? { thumbHash: u.thumbHash } : {}),
     })),
     result: args.result as unknown as SaveScanInput["result"],
     ...(args.deepAudit ? { deepAudit: args.deepAudit.slice(0, DEEP_AUDIT.size) } : {}),

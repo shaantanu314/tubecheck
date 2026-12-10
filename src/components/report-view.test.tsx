@@ -87,7 +87,7 @@ describe("ReportView", () => {
     const first = within(items[0]);
     expect(first.getByRole("table", { name: "Why this score (72 out of 100)" })).toBeInTheDocument();
     const rows = first.getAllByRole("row");
-    expect(rows).toHaveLength(10); // header + nine signals
+    expect(rows).toHaveLength(11); // header + ten signals
     expect(within(rows[1]).getByText(/Fired/)).toBeInTheDocument();
     expect(within(rows[1]).getByText("72 / 100")).toBeInTheDocument();
     expect(within(rows[4]).getByText(/No data/)).toBeInTheDocument();

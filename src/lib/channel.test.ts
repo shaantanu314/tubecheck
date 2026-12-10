@@ -70,6 +70,73 @@ describe("getChannelWithUploads", () => {
   });
 });
 
+describe("getChannelWithUploads thumbnail hashing", () => {
+  const hasher = async (uploads: readonly import("./youtube").Upload[]) => uploads.map((u) => ({ ...u, thumbHash: "0123456789abcdef" }));
+
+  it("adds the hash from the injected hasher before caching, so cache hits carry it", async () => {
+    const cache = memoryCache();
+    const first = await getChannelWithUploads(UC, { cache, hashThumbnails: hasher, youtube: { apiKey: KEY, fetch: youtubeFetch() } });
+    expect(first.uploads[0].thumbHash).toBe("0123456789abcdef");
+    const second = await getChannelWithUploads(UC, { cache, hashThumbnails: hasher, youtube: { apiKey: KEY, fetch: youtubeFetch() } });
+    expect(second.cached).toBe(true);
+    expect(second.uploads[0].thumbHash).toBe("0123456789abcdef");
+  });
+
+  it("still returns the uploads when hashing fails, and makes no YouTube call for it", async () => {
+    const f = youtubeFetch();
+    const r = await getChannelWithUploads(UC, {
+      hashThumbnails: async () => {
+        throw new Error("boom");
+      },
+      youtube: { apiKey: KEY, fetch: f },
+    });
+    expect(r.uploads).toHaveLength(1);
+    expect(r.uploads[0].thumbHash).toBeUndefined();
+  });
+
+  it("hashes the older most viewed videos too, not only the newest 200", async () => {
+    const N = 450;
+    const id = (i: number) => `v${String(i).padStart(5, "0")}`;
+    const f = vi.fn(async (input: string | URL | Request) => {
+      const u = new URL(String(input));
+      if (u.pathname.endsWith("/channels")) {
+        return json({ items: [{ id: UC, snippet: { title: "Big" }, contentDetails: { relatedPlaylists: { uploads: "UUabcdefghijklmnopqrstuv" } } }] });
+      }
+      if (u.pathname.endsWith("/playlistItems")) {
+        const start = u.searchParams.get("pageToken") ? Number(u.searchParams.get("pageToken")) : 0;
+        const items = Array.from({ length: Math.min(50, N - start) }, (_, k) => ({ contentDetails: { videoId: id(start + k) } }));
+        return json({ items, nextPageToken: start + 50 < N ? String(start + 50) : undefined, pageInfo: { totalResults: N } });
+      }
+      const views = (v: string) => (Number(v.slice(1)) === 400 ? 9_000_000 : 100);
+      const stats = u.searchParams.get("part") === "statistics";
+      return json({
+        items: u.searchParams.get("id")!.split(",").map((v) =>
+          stats
+            ? { id: v, statistics: { viewCount: String(views(v)) } }
+            : { id: v, snippet: { title: v, description: "", publishedAt: "2026-01-01T00:00:00Z" }, contentDetails: { duration: "PT5M" }, statistics: { viewCount: String(views(v)) } },
+        ),
+      });
+    });
+    let seen: import("./youtube").Upload[] = [];
+    const r = await getChannelWithUploads(UC, {
+      youtube: { apiKey: KEY, fetch: f },
+      hashThumbnails: async (uploads) => {
+        seen = [...uploads];
+        return uploads.map((u) => ({ ...u, thumbHash: "0123456789abcdef" }));
+      },
+    });
+    expect(seen.some((u) => u.older && u.videoId === id(400))).toBe(true);
+    expect(r.uploads.length).toBeGreaterThan(200);
+    expect(r.uploads.every((u) => u.thumbHash === "0123456789abcdef")).toBe(true);
+    expect(r.coverage?.extra).toBeGreaterThan(0);
+  });
+
+  it("does not hash when no hasher is given (tests, old callers) and old cached uploads load without a hash", async () => {
+    const r = await getChannelWithUploads(UC, { youtube: { apiKey: KEY, fetch: youtubeFetch() } });
+    expect(r.uploads[0].thumbHash).toBeUndefined();
+  });
+});
+
 describe.skipIf(!process.env.MONGODB_URI_TEST)("mongoChannelCache (DB)", () => {
   const testDb = useTestDb();
 

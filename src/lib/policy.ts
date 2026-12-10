@@ -38,7 +38,7 @@ export const POLICY_BUCKETS: readonly PolicyBucket[] = [
     ],
     source: POLICY_SOURCE,
     lastVerified: "2026-12-07",
-    signals: ["titleTemplate", "descriptionBoilerplate", "durationUniformity", "uploadBurst"],
+    signals: ["titleTemplate", "descriptionBoilerplate", "durationUniformity", "uploadBurst", "thumbnailTemplate"],
     checkYourself: [
       "Whether each video has its own point, not just a new topic in the same format.",
       "Whether the visuals are more than slides or scrolling text.",

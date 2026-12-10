@@ -65,6 +65,14 @@ describe("buildSaveScanInput / saveScanSchema", () => {
     if (parsed.success) expect(parsed.data.uploads.filter((u) => u.older)).toHaveLength(5);
   });
 
+  it("keeps a valid thumbnail hash on saved uploads and rejects a malformed one", () => {
+    const ok = input();
+    const good = saveScanSchema.safeParse({ ...ok, uploads: [{ ...ok.uploads[0], thumbHash: "0123456789abcdef" }] });
+    expect(good.success).toBe(true);
+    if (good.success) expect(good.data.uploads[0].thumbHash).toBe("0123456789abcdef");
+    expect(saveScanSchema.safeParse({ ...ok, uploads: [{ ...ok.uploads[0], thumbHash: "nope" }] }).success).toBe(false);
+  });
+
   it("rejects bad ids, empty or oversized lists and malformed results", () => {
     const ok = input();
     expect(saveScanSchema.safeParse({ ...ok, channelId: "../etc" }).success).toBe(false);

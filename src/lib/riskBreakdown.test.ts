@@ -14,6 +14,7 @@ const SIGNALS: SignalId[] = [
   "aiPersonaSensitive",
   "reusedMarkers",
   "shockTheme",
+  "thumbnailTemplate",
 ];
 
 function upload(i: number, over: Partial<Upload> = {}): Upload {
@@ -301,7 +302,7 @@ describe("channel summary: levels, plan and avoid list", () => {
     const { summary } = scoreChannel({ uploads: [] });
     expect(summary.plan).toEqual([]);
     expect(summary.avoid).toEqual([]);
-    expect(summary.signalBreakdown).toHaveLength(9);
+    expect(summary.signalBreakdown).toHaveLength(10);
     expect(summary.scoreExplanation).toMatch(/all 0 videos/);
   });
 });

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getChannelWithUploads, type ChannelCache } from "./channel";
 import { lookupUnitsFor, type QuotaLedger } from "./quota";
 import { clientIp, RateLimitError, type LookupLimiter } from "./rateLimit";
+import type { ThumbnailHasher } from "./thumbFetch";
 import { YouTubeError } from "./youtube";
 
 /** Server only. The logic behind GET /api/channel, with its dependencies injectable for tests. */
@@ -12,6 +13,8 @@ const querySchema = z.object({ input: z.string().trim().min(1).max(200) });
 export type ChannelHandlerDeps = {
   /** Resolves the cache and limiter (both optional: without a database we work without them). */
   open(): Promise<{ cache?: ChannelCache; limiter?: LookupLimiter; quota?: QuotaLedger }>;
+  /** Hashes thumbnails on an uncached lookup (the route passes the real one; tests leave it out). */
+  hashThumbnails?: ThumbnailHasher;
 };
 
 export async function handleChannelRequest(request: Request, deps: ChannelHandlerDeps): Promise<Response> {
@@ -35,6 +38,7 @@ export async function handleChannelRequest(request: Request, deps: ChannelHandle
     const ip = clientIp(request.headers);
     const result = await getChannelWithUploads(parsed.data.input, {
       cache,
+      hashThumbnails: deps.hashThumbnails,
       // Runs only on a cache miss, right before YouTube is called, so cache hits are never counted.
       beforeFetch: limiter ? () => checkLimit(limiter, ip) : undefined,
     });

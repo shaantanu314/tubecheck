@@ -2,10 +2,12 @@ import { handleChannelRequest } from "@/lib/channelHandler";
 import { mongoChannelCache } from "@/lib/channel";
 import { getDb } from "@/lib/db";
 import { budgetFromEnv, createQuotaLedger, mongoQuotaStore } from "@/lib/quota";
+import { createThumbnailHasher } from "@/lib/thumbFetch";
 import { createLookupLimiter, dailyCapFromEnv, mongoCounterStore } from "@/lib/rateLimit";
 
 export async function GET(request: Request) {
   return handleChannelRequest(request, {
+    hashThumbnails: createThumbnailHasher(),
     async open() {
       try {
         const db = await getDb();

@@ -18,6 +18,7 @@ import {
   type VideoRef,
 } from "./evidence";
 import { boilerplateDetails, titleTemplate } from "./similarity";
+import { alike, hammingDistance } from "./thumbHash";
 import type { Upload } from "./youtube";
 
 // ---------------------------------------------------------------------------
@@ -33,7 +34,8 @@ export type SignalId =
   | "uploadBurst"
   | "aiPersonaSensitive"
   | "reusedMarkers"
-  | "shockTheme";
+  | "shockTheme"
+  | "thumbnailTemplate";
 
 /** Topics that count as "sensitive" for the AI-persona signal. */
 export type SensitiveTopic = "health" | "finance" | "legal" | "politics";
@@ -51,6 +53,7 @@ export const RISK_CONFIG = {
     aiPersonaSensitive: 15, // An AI voice, avatar or host giving advice on health, money, law or politics.
     reusedMarkers: 15, // Title/description wording typical of compilations, music mixes and re-uploads.
     shockTheme: 10, // The same shock, disaster or death theme in many titles (a hint from titles only).
+    thumbnailTemplate: 10, // Thumbnails that share one layout, background and character across many videos.
   } satisfies Record<SignalId, number>,
   /** A title template only counts once this many titles share it. */
   titleTemplateMinGroup: 3,
@@ -148,6 +151,12 @@ export const RISK_CONFIG = {
     /** Capitalised words that don't make a name ("How To", "The Best"). */
     notNames: ["The", "How", "To", "What", "Why", "When", "Who", "Top", "New", "Best", "You", "Your", "This", "That", "And", "Of", "In", "On", "At", "For", "With", "Is", "It", "A", "An"],
   },
+  /**
+   * Thumbnail templates (64-bit dHash, see thumbHash.ts). A thumbnail "matches" another when at most `maxDistance`
+   * of the 64 bits differ. The signal needs `minHashed` videos with a hash; it fires when more than `from` of the
+   * other thumbnails match (at least `minMatches` of them), and reaches full strength at `full`.
+   */
+  thumbnail: { maxDistance: 10, minHashed: 8, minMatches: 2, from: 0.3, full: 0.8 },
   /** Score (0–100) at which a video becomes "medium" and "high". */
   levels: { medium: 30, high: 55 },
   /** How many videos each reviewer-set rule picks. */
@@ -363,6 +372,11 @@ const TEXT: Record<SignalId, { label: string; headline: string; fix: string }> =
     headline: "Titles or descriptions use wording typical of compilations and re-uploads",
     fix: "Add original commentary, narration or a story to the clips, or remove the video. A credit or disclaimer line does not make reused content allowed.",
   },
+  thumbnailTemplate: {
+    label: "Templated thumbnails",
+    headline: "Many thumbnails share one layout, background and character",
+    fix: "Vary the layout, background and subject from video to video. A consistent brand element is fine; the bulk of the picture should differ.",
+  },
 };
 
 const pct = (x: number) => Math.round(x * 100);
@@ -546,6 +560,34 @@ function shockThemes(rawTitle: string): { themes: { theme: ShockThemeId; term: s
 }
 
 // ---------------------------------------------------------------------------
+// Templated thumbnails (compares the 64-bit hashes of every pair)
+// ---------------------------------------------------------------------------
+
+type ThumbNeighbours = {
+  /** Videos that have a thumbnail hash. */
+  hashed: number;
+  /** Per upload index: the other videos within `maxDistance` bits, and the closest ones first. Null without a hash. */
+  byIndex: ({ matches: number[]; closest: { index: number; alike: number }[] } | null)[];
+};
+
+function thumbnailNeighbours(uploads: readonly Upload[]): ThumbNeighbours {
+  const withHash = uploads.flatMap((u, index) => (u.thumbHash ? [{ index, hash: u.thumbHash }] : []));
+  const byIndex: ThumbNeighbours["byIndex"] = uploads.map(() => null);
+  if (withHash.length < RISK_CONFIG.thumbnail.minHashed) return { hashed: withHash.length, byIndex };
+  for (const a of withHash) {
+    const others = withHash
+      .filter((b) => b.index !== a.index)
+      .map((b) => ({ index: b.index, distance: hammingDistance(a.hash, b.hash), alike: alike(a.hash, b.hash) }))
+      .sort((x, y) => x.distance - y.distance || x.index - y.index);
+    byIndex[a.index] = {
+      matches: others.filter((o) => o.distance <= RISK_CONFIG.thumbnail.maxDistance).map((o) => o.index),
+      closest: others.slice(0, 3).map((o) => ({ index: o.index, alike: o.alike })),
+    };
+  }
+  return { hashed: withHash.length, byIndex };
+}
+
+// ---------------------------------------------------------------------------
 // Scoring
 // ---------------------------------------------------------------------------
 
@@ -651,6 +693,8 @@ function missingDataHint(
       return "The caption file doesn't give a usable speaking rate.";
     case "aiPersonaSensitive":
       return "Tell us if you use an AI voice, avatar or host (tick the box on the check page), or say so in the description.";
+    case "thumbnailTemplate":
+      return `Needs thumbnails for at least ${RISK_CONFIG.thumbnail.minHashed} videos; this one's couldn't be read. Re-scan to try again.`;
     default:
       return "Not enough data to check this.";
   }
@@ -672,6 +716,8 @@ export function avoidText(id: SignalId): string {
       return `On videos longer than ${Math.round(c.lowNarration.minDurationSec / 60)} minutes, keep at least ${c.lowNarration.maxWordsPerMinute} spoken words per minute of commentary.`;
     case "uploadBurst":
       return `Don't upload more than ${c.burst.minUploads - 1} videos in 24 hours.`;
+    case "thumbnailTemplate":
+      return "Don't reuse one thumbnail template for most of your videos: change the layout, background and subject for each video.";
     case "aiPersonaSensitive":
       return "Don't present an AI voice, avatar or host as the expert on health, money, law or politics: have a real, named person present or review the advice, and cite sources on screen and in the description.";
     case "shockTheme": {
@@ -793,6 +839,17 @@ function buildFinding(
         (top ? `; the busiest was ${top.count} uploads within 24 hours around ${top.from}.` : ".");
       break;
     }
+    case "thumbnailTemplate": {
+      let top: Extract<Evidence, { signal: "thumbnailTemplate" }> | null = null;
+      for (const v of firedVideos) {
+        const e = evidenceOf(v);
+        if (e.signal === "thumbnailTemplate" && (!top || e.matches > top.matches)) top = e;
+      }
+      headline =
+        `${n} of your ${total} videos have a thumbnail that looks like many of your others` +
+        (top ? `; the most templated one matches ${top.matches} of ${top.hashed - 1} other thumbnails.` : ".");
+      break;
+    }
     case "aiPersonaSensitive": {
       const e = evidenceOf(firedVideos[0]);
       const topics = new Set<string>();
@@ -879,6 +936,7 @@ export function scoreChannel(input: RiskInput): RiskResult {
   const ref = (u: Upload): VideoRef => ({ videoId: u.videoId, title: u.title });
   const uploadsById = new Map(uploads.map((u) => [u.videoId, u]));
   const durationUploads = uploads.filter((u) => u.durationSec > 0).length;
+  const thumbs = thumbnailNeighbours(uploads);
   const topicsByVideo = uploads.map((u) => sensitiveTopics(u.title, u.description));
   const shockByVideo = uploads.map((u) => shockThemes(u.title));
   const recentUploads = [...uploads]
@@ -978,6 +1036,32 @@ export function scoreChannel(input: RiskInput): RiskResult {
           to: dates[dates.length - 1],
         },
       });
+    }
+
+    // Templated thumbnails: needs enough hashed thumbnails to compare against.
+    const thumb = thumbs.byIndex[i];
+    if (thumb && thumbs.hashed >= RISK_CONFIG.thumbnail.minHashed) {
+      available.add("thumbnailTemplate");
+      const { minMatches, from, full } = RISK_CONFIG.thumbnail;
+      const share = thumb.matches.length / (thumbs.hashed - 1);
+      const s = clamp01((share - from) / (full - from));
+      if (thumb.matches.length >= minMatches && s > 0) {
+        fired.set("thumbnailTemplate", {
+          strength: s,
+          evidence: {
+            signal: "thumbnailTemplate",
+            share,
+            matches: thumb.matches.length,
+            hashed: thumbs.hashed,
+            closest: thumb.closest.slice(0, 3).map((c) => ({
+              videoId: uploads[c.index].videoId,
+              title: uploads[c.index].title,
+              thumbnailUrl: uploads[c.index].thumbnailUrl,
+              alike: Math.round(c.alike * 100) / 100,
+            })),
+          },
+        });
+      }
     }
 
     // AI persona on sensitive topics. Needs to know about an AI host: the creator's say-so (checkbox) or a marker

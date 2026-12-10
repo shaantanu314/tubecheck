@@ -11,6 +11,7 @@ import {
   type UploadCoverage,
   type YouTubeOptions,
 } from "./youtube";
+import type { ThumbnailHasher } from "./thumbFetch";
 
 /** Server only. Looks up a channel and its uploads, using the 24h `channel_cache` collection. */
 
@@ -104,6 +105,8 @@ export async function getChannelWithUploads(
     now?: () => number;
     /** Called after a cache miss, before any YouTube call. Throw to refuse the lookup (e.g. rate limits). */
     beforeFetch?: () => Promise<void>;
+    /** Adds a thumbnail hash to each upload (no YouTube quota). Left out in tests; the route passes the real one. */
+    hashThumbnails?: ThumbnailHasher;
   } = {},
 ): Promise<ChannelResult> {
   const ref = parseChannelInput(input);
@@ -121,11 +124,15 @@ export async function getChannelWithUploads(
   await deps.beforeFetch?.();
 
   const channel = await resolveChannel(input, youtube);
-  const { uploads, coverage } = await fetchChannelUploads(
+  const fetched = await fetchChannelUploads(
     channel.uploadsPlaylistId,
     { max, topViewed: RISK_CONFIG.reviewerPicks },
     youtube,
   );
+  const { coverage } = fetched;
+  // Best effort: a hasher that fails leaves the uploads as they are (the thumbnail signal then has no data).
+  // It runs on everything fetched, including the `older` most viewed videos.
+  const uploads = deps.hashThumbnails ? await deps.hashThumbnails(fetched.uploads).catch(() => fetched.uploads) : fetched.uploads;
   const result: ChannelResult = {
     channel,
     uploads,

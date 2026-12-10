@@ -18,6 +18,7 @@ const SIGNAL_LABEL: Record<SignalId, string> = {
   aiPersonaSensitive: "AI personas on sensitive topics",
   reusedMarkers: "Reused-content wording",
   shockTheme: "Repeated shock themes",
+  thumbnailTemplate: "Templated thumbnails",
 };
 
 export default function PolicyPage() {

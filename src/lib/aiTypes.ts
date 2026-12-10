@@ -36,6 +36,7 @@ const SIGNALS = [
   "aiPersonaSensitive",
   "reusedMarkers",
   "shockTheme",
+  "thumbnailTemplate",
 ] as const satisfies readonly SignalId[];
 
 const requestVideoSchema = z.object({

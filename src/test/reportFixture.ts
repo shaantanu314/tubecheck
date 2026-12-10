@@ -44,6 +44,7 @@ const LABELS: Record<SignalId, string> = {
   aiPersonaSensitive: "AI persona on sensitive topics",
   reusedMarkers: "Reused-content wording",
   shockTheme: "Repeated shock theme",
+  thumbnailTemplate: "Templated thumbnails",
 };
 
 /** Only the title-template signal had data; it added `points` of the possible 100. */

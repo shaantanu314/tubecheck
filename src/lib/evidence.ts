@@ -95,6 +95,16 @@ export type Evidence =
       /** Videos on the channel whose titles use these themes (including this one) and the channel's video count. */
       themedVideos: number;
       total: number;
+    }
+  | {
+      signal: "thumbnailTemplate";
+      /** Share (0..1) of the channel's other hashed thumbnails that look like this one. */
+      share: number;
+      /** How many of them, and how many thumbnails were compared (including this one). */
+      matches: number;
+      hashed: number;
+      /** The 3 most similar thumbnails, most similar first. `alike` is 0..1. */
+      closest: { videoId: string; title: string; thumbnailUrl: string; alike: number }[];
     };
 
 export type ShockThemeId = "death" | "disaster" | "violence" | "animal" | "framing";
@@ -194,6 +204,10 @@ export function messageFor(e: Evidence): string {
       const named = e.others.slice(0, 3).map((x) => quote(x.title));
       return `This was one of ${e.count} videos uploaded within 24 hours (${span})${named.length ? `, along with ${joinList(named)}` : ""}.`;
     }
+    case "thumbnailTemplate": {
+      const named = e.closest.slice(0, 2).map((c) => `${quote(c.title)} (${Math.round(c.alike * 100)}% alike)`);
+      return `This thumbnail looks like ${e.matches} of your ${e.hashed - 1} other thumbnails (${Math.round(e.share * 100)}%)${named.length ? `, for example ${joinList(named)}` : ""}.`;
+    }
     case "aiPersonaSensitive": {
       const topics = joinList(e.topics.map((t) => `${t.topic} (${quote(t.term, 30)})`));
       const host = e.aiHost === "checkbox" ? "you told us your videos use an AI voice, avatar or host" : `its text mentions ${quote(e.marker ?? "an AI host", 30)}`;
@@ -246,6 +260,8 @@ export function fixFor(e: Evidence): string {
         ? `Spread these out: hold back the weakest of the ${e.count} (for example ${quote(first.title)}) and release them on other days, or unlist filler instead of publishing it in bulk.`
         : "Spread uploads out, and unlist or remove low-effort filler instead of publishing it in bulk.";
     }
+    case "thumbnailTemplate":
+      return "Vary the layout, background and subject from video to video. A consistent brand element is fine (YouTube allows the same intro or outro if the bulk differs), but most of the picture should change.";
     case "aiPersonaSensitive":
       return "YouTube does not monetize AI personas that give advice on health, money, law or politics. Have a real, named person present or review the advice, and cite your sources on screen and in the description.";
     case "shockTheme":
@@ -285,6 +301,11 @@ export function evidenceLines(e: Evidence): string[] {
       return [
         `${e.count} uploads between ${e.from} and ${e.to}`,
         ...e.others.map((x) => `${x.publishedAt.slice(0, 10)}: ${quote(x.title)}`),
+      ];
+    case "thumbnailTemplate":
+      return [
+        `${e.matches} of ${e.hashed - 1} other thumbnails look like this one`,
+        ...e.closest.map((c) => `${Math.round(c.alike * 100)}% alike: ${quote(c.title)}`),
       ];
     case "aiPersonaSensitive":
       return [

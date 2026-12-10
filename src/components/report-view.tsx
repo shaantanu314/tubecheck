@@ -67,6 +67,28 @@ function Thumb({ url }: { url: string }) {
   );
 }
 
+/** A video's thumbnail next to the 3 thumbnails that look most like it, each with how alike it is. */
+function ThumbnailMatches({ upload, closest }: { upload: Upload; closest: { videoId: string; title: string; thumbnailUrl: string; alike: number }[] }) {
+  // Saved scans carry the URLs they were stored with; only show https images.
+  const safe = (url: string) => (url.startsWith("https://") ? url : "");
+  return (
+    <ul aria-label="Thumbnails that look alike" className="mt-2 flex flex-wrap gap-3">
+      <li className="flex flex-col gap-1 text-xs">
+        <Thumb url={safe(upload.thumbnailUrl)} />
+        <span className="font-medium">This video</span>
+      </li>
+      {closest.map((c) => (
+        <li key={c.videoId} className="flex w-24 flex-col gap-1 text-xs">
+          <Thumb url={safe(c.thumbnailUrl)} />
+          <span className="break-words text-muted">
+            {Math.round(c.alike * 100)}% alike<span className="sr-only">: {c.title}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function VideoTitle({ upload }: { upload: Upload }) {
   return (
     <a
@@ -259,6 +281,7 @@ function VideoCard({ row, ai, locked = false }: { row: ReportRow; ai?: Analysis[
                 <p className="text-muted">
                   <span className="font-medium text-foreground">Fix:</span> {r.fix}
                 </p>
+                {r.evidence.signal === "thumbnailTemplate" ? <ThumbnailMatches upload={upload} closest={r.evidence.closest} /> : null}
                 <details className="mt-1 text-xs">
                   <summary className="cursor-pointer rounded-lg py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
                     See evidence

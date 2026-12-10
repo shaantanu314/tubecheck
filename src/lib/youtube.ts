@@ -58,6 +58,8 @@ export type Upload = {
   isShort: boolean;
   /** True for an old video that is outside the newest uploads and was added because it is among the all-time most viewed. */
   older?: boolean;
+  /** 64-bit difference hash of the thumbnail (16 hex characters, see thumbHash.ts). Missing when it couldn't be read. */
+  thumbHash?: string;
 };
 
 /** How much of a channel's library a lookup covered. */
