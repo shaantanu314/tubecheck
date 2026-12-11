@@ -106,7 +106,7 @@ describe("buildRecord", () => {
   it("carries the questionnaire answers into the verdicts", () => {
     const r = buildRecord({
       files: [file({ signals: none })],
-      answers: { role: "fully-ai", mistakable: true, realPerson: false, aiAudioFocus: false },
+      answers: { role: "fully-ai", mistakable: true, realPerson: false, voice: "none", music: "no" },
       checkedOn: "2026-12-11",
     });
     expect(r.questionnaire.role).toBe("fully-ai");
@@ -167,7 +167,7 @@ describe("exports", () => {
   it("writes Markdown with the hash, signals, what was disclosed and the footer", () => {
     const r = buildRecord({
       files: [file()],
-      answers: { role: "fully-ai", mistakable: true, realPerson: false, aiAudioFocus: false },
+      answers: { role: "fully-ai", mistakable: true, realPerson: false, voice: "none", music: "no" },
       creator: { toolsUsed: ["Veo 3.1", "ElevenLabs"], platform: "youtube", aiToggle: true, caption: "AI used for: the visuals.", postUrl: "https://youtu.be/abc123", datePosted: "2026-12-10" },
       checkedOn: "2026-12-11",
     });
@@ -177,6 +177,8 @@ describe("exports", () => {
     expect(md).toContain("Google C2PA Core Generator Library");
     expect(md).toContain("trainedAlgorithmicMedia");
     expect(md).toContain("**Tools and models used:** Veo 3.1, ElevenLabs");
+    expect(md).toContain("**Synthetic voice:** No synthetic voice");
+    expect(md).toContain("**AI music:** No AI-generated music");
     expect(md).toContain("**AI disclosure switched on:** yes");
     expect(md).toContain("**Disclosure caption:** AI used for: the visuals.");
     expect(md).toContain("<https://youtu.be/abc123>");

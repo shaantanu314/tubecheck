@@ -6,7 +6,7 @@
  * Nothing here suggests hiding, removing or rewriting AI metadata.
  */
 import { RULES_LAST_VERIFIED, type PlatformId } from "./aiLabelRules";
-import { EMPTY_ANSWERS, ROLE_OPTIONS, VERDICT_LABELS, escapeMd, verdictsForAll, type Answers, type PlatformVerdict } from "./aiLabelVerdict";
+import { EMPTY_ANSWERS, MUSIC_OPTIONS, ROLE_OPTIONS, VERDICT_LABELS, VOICE_OPTIONS, escapeMd, verdictsForAll, type Answers, type PlatformVerdict } from "./aiLabelVerdict";
 import { projectVerdict, type ProjectFile } from "./projectCheck";
 import { summariseSignals, type ProvenanceSignals } from "./provenance";
 
@@ -271,6 +271,8 @@ export function recordToJson(record: ProvenanceRecord): string {
 }
 
 const ROLE_TEXT = Object.fromEntries(ROLE_OPTIONS.map((o) => [o.value, o.label]));
+const VOICE_TEXT = Object.fromEntries(VOICE_OPTIONS.map((o) => [o.value, o.label]));
+const MUSIC_TEXT = Object.fromEntries(MUSIC_OPTIONS.map((o) => [o.value, o.label]));
 const yn = (v: boolean | null) => (v === null ? "not answered" : v ? "yes" : "no");
 const NOT_RECORDED = "not recorded";
 const ROLE_WORDS: Record<RecordFile["role"], string> = { single: "File", source: "Source", final: "Final export" };
@@ -320,7 +322,8 @@ export function recordToMarkdown(record: ProvenanceRecord): string {
   lines.push(`- **What AI did:** ${a.role ? ROLE_TEXT[a.role] : "not answered"}`);
   lines.push(`- **Could be mistaken for real:** ${yn(a.mistakable)}`);
   lines.push(`- **Real person saying or doing something they didn't:** ${yn(a.realPerson)}`);
-  lines.push(`- **AI music or voice is the focus:** ${yn(a.aiAudioFocus)}`);
+  lines.push(`- **Synthetic voice:** ${a.voice ? VOICE_TEXT[a.voice] : "not answered"}`);
+  lines.push(`- **AI music:** ${a.music ? MUSIC_TEXT[a.music] : "not answered"}`);
 
   lines.push("", "## Verdict per platform", "");
   if (record.verdicts.length === 0) {
