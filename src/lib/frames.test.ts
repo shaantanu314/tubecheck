@@ -94,7 +94,7 @@ describe("verdict with a borderline AI look", () => {
     expect(verdict(none, a, "youtube").reason).toMatch(/Treat it as realistic and disclose if you're unsure/);
   });
   it("the user's own answer wins", () => {
-    const a = { ...EMPTY_ANSWERS, role: "fully-ai" as const, aiLookBorderline: true, mistakable: true, realPerson: false, aiAudioFocus: false };
+    const a = { ...EMPTY_ANSWERS, role: "fully-ai" as const, aiLookBorderline: true, mistakable: true, realPerson: false, voice: "none" as const, music: "no" as const };
     expect(verdict(none, a, "youtube").verdict).toBe("must-disclose");
   });
 });

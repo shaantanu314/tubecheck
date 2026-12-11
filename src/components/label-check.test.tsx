@@ -91,9 +91,9 @@ describe("<LabelCheck /> verdicts", () => {
     await screen.findByRole("heading", { name: "Do you need to disclose it?" });
   }
 
-  it("asks four questions and shows a verdict card per platform with date, source and toggle", async () => {
+  it("asks five questions and shows a verdict card per platform with date, source and toggle", async () => {
     await open();
-    expect(screen.getAllByRole("group")).toHaveLength(4);
+    expect(screen.getAllByRole("group")).toHaveLength(5);
     const cards = within(screen.getByRole("list", { name: "Verdict per platform" })).getAllByRole("listitem");
     expect(cards).toHaveLength(4);
     expect(within(cards[0]).getByText(/Where to set it:/).parentElement).toHaveTextContent("YouTube Studio");
@@ -109,7 +109,8 @@ describe("<LabelCheck /> verdicts", () => {
     const no = screen.getAllByRole("radio", { name: "No" });
     fireEvent.click(yes[0]); // mistakable
     fireEvent.click(no[1]); // real person
-    fireEvent.click(no[2]); // audio focus
+    fireEvent.click(screen.getByRole("radio", { name: "No synthetic voice" }));
+    fireEvent.click(screen.getByRole("radio", { name: "No AI-generated music" }));
     const cards = within(screen.getByRole("list", { name: "Verdict per platform" })).getAllByRole("listitem");
     for (const card of cards) expect(within(card).getByText("You need to disclose")).toBeInTheDocument();
   });
@@ -120,6 +121,26 @@ describe("<LabelCheck /> verdicts", () => {
     expect(within(cards[0]).getByText("Will be auto-labelled, and the label is permanent")).toBeInTheDocument();
   });
 
+  it("a voice that imitates a real person means disclose, on every platform", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "A voice that imitates a real, other person" }));
+    const cards = within(screen.getByRole("list", { name: "Verdict per platform" })).getAllByRole("listitem");
+    for (const card of cards) expect(within(card).getByText("You need to disclose")).toBeInTheDocument();
+  });
+
+  it("text-to-speech on TikTok says no platform rule was found", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Fully AI-generated" }));
+    const no = screen.getAllByRole("radio", { name: "No" });
+    fireEvent.click(no[0]);
+    fireEvent.click(no[1]);
+    fireEvent.click(screen.getByRole("radio", { name: "A generic text-to-speech voice" }));
+    fireEvent.click(screen.getByRole("radio", { name: "No AI-generated music" }));
+    const cards = within(screen.getByRole("list", { name: "Verdict per platform" })).getAllByRole("listitem");
+    expect(within(cards[0]).getByText("No label needed")).toBeInTheDocument();
+    expect(within(cards[3]).getByText(/no platform rule found; disclose if a listener could mistake it for a real person/)).toBeInTheDocument();
+  });
+
   it("copies Markdown to the clipboard", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -128,6 +149,45 @@ describe("<LabelCheck /> verdicts", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     expect(writeText.mock.calls[0][0]).toContain("# Tube Check AI label check: clip.mp4");
     expect(await screen.findByText("Copied.")).toBeInTheDocument();
+  });
+});
+
+describe("<LabelCheck /> audio files", () => {
+  const suno = buildSignals(
+    parseManifestStore({
+      active_manifest: "m",
+      manifests: {
+        m: {
+          claim_generator_info: [{ name: "Suno" }],
+          signature_info: { common_name: "Suno Credentials" },
+          assertions: [{ label: "c2pa.actions.v2", data: { actions: [{ action: "c2pa.created", digitalSourceType: `${IPTC}trainedAlgorithmicMedia` }] } }],
+        },
+      },
+      validation_state: "Trusted",
+      validation_status: [],
+    }),
+    null,
+  );
+
+  it("shows a Suno-style claim as made with Suno", async () => {
+    render(<LabelCheck readSignals={vi.fn().mockResolvedValue(suno)} />);
+    pick([new File(["x"], "song.mp3", { type: "audio/mpeg" })]);
+    expect(await screen.findByText("Made with Suno (AI music)")).toBeInTheDocument();
+    expect(screen.getByText("Fully AI-generated", { selector: "p" })).toBeInTheDocument();
+  });
+
+  it("explains that a plain mp3 with no metadata isn't proof it isn't AI", async () => {
+    render(<LabelCheck readSignals={vi.fn().mockResolvedValue(buildSignals(null, null))} />);
+    pick([new File(["x"], "voiceover.mp3", { type: "audio/mpeg" })]);
+    expect(await screen.findByText(/Some voice and music tools hide a watermark instead of metadata \(for example ElevenLabs\)/)).toBeInTheDocument();
+    expect(screen.getByText(/no metadata is not proof the audio isn't AI/)).toBeInTheDocument();
+  });
+
+  it("doesn't add the watermark note to a video with no signals", async () => {
+    render(<LabelCheck readSignals={vi.fn().mockResolvedValue(buildSignals(null, null))} />);
+    pick([new File(["x"], "clip.mp4", { type: "video/mp4" })]);
+    await screen.findByText(/Platforms can still detect AI with invisible watermarks/);
+    expect(screen.queryByText(/hide a watermark/)).toBeNull();
   });
 });
 
@@ -158,8 +218,8 @@ describe("<LabelCheck /> project check", () => {
 
   it("asks the questions once for the whole project and shows one strictest verdict per platform", async () => {
     await openProject();
-    // role + 3 yes/no questions + the final-export picker
-    expect(screen.getAllByRole("group")).toHaveLength(5);
+    // role + 2 yes/no questions + voice + music + the final-export picker
+    expect(screen.getAllByRole("group")).toHaveLength(6);
     expect(screen.queryAllByRole("heading", { name: "Do you need to disclose it?" })).toHaveLength(1);
     const cards = within(screen.getByRole("list", { name: "Verdict per platform" })).getAllByRole("listitem");
     expect(cards).toHaveLength(4);
@@ -264,7 +324,8 @@ describe("<LabelCheck /> Ask the AI to look", () => {
     const no = screen.getAllByRole("radio", { name: "No" });
     expect(yes[0]).toBeChecked(); // mistakable
     expect(no[1]).toBeChecked(); // real person
-    fireEvent.click(no[2]); // audio focus
+    fireEvent.click(screen.getByRole("radio", { name: "No synthetic voice" }));
+    fireEvent.click(screen.getByRole("radio", { name: "No AI-generated music" }));
     for (const card of cards()) expect(within(card).getByText("You need to disclose")).toBeInTheDocument();
     // the user overrules the AI: the verdict follows the final answer
     fireEvent.click(screen.getAllByRole("radio", { name: "No" })[0]);

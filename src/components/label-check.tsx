@@ -18,22 +18,29 @@ import {
 import {
   EMPTY_ANSWERS,
   FOOTER_NOTE,
+  MUSIC_OPTIONS,
   ROLE_OPTIONS,
   VERDICT_LABELS,
+  VOICE_OPTIONS,
   buildLabelCheckMarkdown,
   verdictsForAll,
   type Answers,
   type AiRole,
+  type MusicKind,
   type PlatformVerdict,
   type Verdict,
+  type VoiceKind,
 } from "@/lib/aiLabelVerdict";
 import { MAX_PROJECT_FILES, buildProjectMarkdown, defaultFinalIndex, projectVerdict, type ProjectFile } from "@/lib/projectCheck";
 import { DisputeAdviceCard } from "./dispute-guide";
 import { HowToSayIt } from "./how-to-say-it";
 import {
   ACCEPT_ATTRIBUTE,
+  AUDIO_NO_SIGNALS_NOTE,
   NO_SIGNALS_MESSAGE,
   describeSourceType,
+  isAudioFile,
+  knownToolLabel,
   summariseSignals,
   validateLabelFile,
   type ProvenanceSignals,
@@ -71,12 +78,14 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-function Result({ signals }: { signals: ProvenanceSignals }) {
+function Result({ signals, fileName }: { signals: ProvenanceSignals; fileName: string }) {
   const { c2pa, iptcDigitalSourceType } = signals;
   const hasSignal = signals.hasAnySignal;
+  const known = knownToolLabel(signals);
   return (
     <div className="flex flex-col gap-3">
       <p className={`font-medium ${hasSignal ? "" : "text-muted"}`}>{summariseSignals(signals)}</p>
+      {known && <p className="text-sm font-medium">{known}</p>}
       <dl className="flex flex-col gap-2 text-sm">
         <Row label="C2PA manifest present">{c2pa ? "Yes" : "No"}</Row>
         {c2pa && (
@@ -98,6 +107,7 @@ function Result({ signals }: { signals: ProvenanceSignals }) {
         </Row>
       </dl>
       {!hasSignal && <p className="text-sm text-muted">{NO_SIGNALS_MESSAGE}</p>}
+      {!hasSignal && isAudioFile(fileName) && <p className="text-sm text-muted">{AUDIO_NO_SIGNALS_NOTE}</p>}
     </div>
   );
 }
@@ -109,6 +119,34 @@ const VERDICT_STYLE: Record<Verdict, string> = {
   "no-label-needed": "border-border text-muted",
   unclear: "border-border text-muted",
 };
+
+function Choice({
+  legend,
+  name,
+  options,
+  value,
+  onChange,
+}: {
+  legend: string;
+  name: string;
+  options: readonly { value: string; label: string }[];
+  value: string | null;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <fieldset className="flex flex-col gap-1">
+      <legend className="text-sm font-medium">{legend}</legend>
+      <div className="flex flex-col gap-1 text-sm">
+        {options.map((o) => (
+          <label key={o.value} className="inline-flex items-start gap-2">
+            <input type="radio" name={name} className="mt-1" checked={value === o.value} onChange={() => onChange(o.value)} />
+            <span>{o.label}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
 
 function YesNo({
   legend,
@@ -136,11 +174,11 @@ function YesNo({
   );
 }
 
-/** The four questions about the finished video. Answers stay in this tab; nothing is saved or sent. */
+/** The five questions about the finished video. Answers stay in this tab; nothing is saved or sent. */
 function Questionnaire({ uid, answers, setAnswers }: { uid: string; answers: Answers; setAnswers: React.Dispatch<React.SetStateAction<Answers>> }) {
   return (
     <>
-      <p className="text-sm text-muted">Four quick questions. Nothing you answer is saved or sent anywhere.</p>
+      <p className="text-sm text-muted">Five quick questions. Nothing you answer is saved or sent anywhere.</p>
 
       <fieldset className="flex flex-col gap-1">
         <legend className="text-sm font-medium">What did AI do?</legend>
@@ -171,11 +209,19 @@ function Questionnaire({ uid, answers, setAnswers }: { uid: string; answers: Ans
         value={answers.realPerson}
         onChange={(v) => setAnswers((a) => ({ ...a, realPerson: v }))}
       />
-      <YesNo
-        legend="Is AI-made music or voice the main focus?"
-        name={`${uid}-audio`}
-        value={answers.aiAudioFocus}
-        onChange={(v) => setAnswers((a) => ({ ...a, aiAudioFocus: v }))}
+      <Choice
+        legend="Is the voice a synthetic voice?"
+        name={`${uid}-voice`}
+        options={VOICE_OPTIONS}
+        value={answers.voice}
+        onChange={(v) => setAnswers((a) => ({ ...a, voice: v as VoiceKind }))}
+      />
+      <Choice
+        legend="Is AI-generated music a main part of the video?"
+        name={`${uid}-music`}
+        options={MUSIC_OPTIONS}
+        value={answers.music}
+        onChange={(v) => setAnswers((a) => ({ ...a, music: v as MusicKind }))}
       />
     </>
   );
@@ -563,7 +609,7 @@ export function LabelCheck({
               <div className="mt-3" role="status">
                 {e.status === "reading" && <p className="text-sm text-muted">Reading…</p>}
                 {e.status === "error" && <p className="text-sm text-risk-high">{e.error}</p>}
-                {e.status === "done" && e.signals && <Result signals={e.signals} />}
+                {e.status === "done" && e.signals && <Result signals={e.signals} fileName={e.name} />}
               </div>
               {e.status === "done" && e.signals && !projectMode && <Verdicts fileName={e.name} file={e.file} signals={e.signals} extract={extract} ask={ask} />}
             </li>

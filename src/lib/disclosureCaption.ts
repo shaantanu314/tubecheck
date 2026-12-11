@@ -61,11 +61,12 @@ export function disclosureCaption(answers: Answers, tools: readonly string[] = [
   if (!audioOnly) {
     parts.push(withTools(answers.role === "fully-ai" ? "the visuals" : "changes to the real footage", visual));
   }
-  if (voice.length > 0 || music.length > 0) {
-    if (voice.length > 0) parts.push(withTools("the voiceover", voice));
-    if (music.length > 0) parts.push(withTools("the music", music));
-  } else if (answers.aiAudioFocus === true) {
-    parts.push("the music or voiceover");
-  }
+  // Named tools say what made the sound; with none named, the voice and music answers say whether AI did.
+  const syntheticVoice = answers.voice !== null && answers.voice !== "none";
+  const aiMusic = answers.music === "main-focus" || answers.music === "background";
+  if (voice.length > 0) parts.push(withTools("the voiceover", voice));
+  else if (syntheticVoice) parts.push("the voiceover");
+  if (music.length > 0) parts.push(withTools("the music", music));
+  else if (aiMusic) parts.push("the music");
   return `AI used for: ${list(parts)}.`;
 }

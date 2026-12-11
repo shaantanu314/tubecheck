@@ -15,6 +15,9 @@ export const ACCEPT_ATTRIBUTE = ACCEPTED_EXTENSIONS.map((e) => `.${e}`).join(","
 export const NO_SIGNALS_MESSAGE =
   "No AI metadata found. Platforms can still detect AI with invisible watermarks (e.g. SynthID) and classifiers, so this is not a guarantee of no label.";
 
+export const AUDIO_NO_SIGNALS_NOTE =
+  "Some voice and music tools hide a watermark instead of metadata (for example ElevenLabs). We can't read those here, so no metadata is not proof the audio isn't AI.";
+
 export type Tri = "yes" | "no" | "not-checked";
 
 /** What the file says about how it was made, strongest claim first. */
@@ -63,6 +66,12 @@ export function validateLabelFile(file: { name: string; size: number }): string 
   if (file.size === 0) return "This file is empty.";
   if (file.size > MAX_LABEL_FILE_BYTES) return "This file is larger than 1 GB. Choose a smaller file.";
   return null;
+}
+
+const AUDIO_EXTENSIONS = ["m4a", "mp3", "wav"] as const;
+
+export function isAudioFile(name: string): boolean {
+  return (AUDIO_EXTENSIONS as readonly string[]).includes(extensionOf(name));
 }
 
 export function isImageFile(name: string): boolean {
@@ -303,6 +312,23 @@ export function buildSignals(c2pa: C2paSignals | null, iptcDigitalSourceType: st
     hasAiSignal: aiClass === "fully-ai" || aiClass === "edited-with-ai" || aiClass === "enhanced",
     hasAnySignal: c2pa !== null || iptcDigitalSourceType !== null,
   };
+}
+
+/**
+ * Tools we recognise by name, matched against the claim generator, the signer and other tools in the manifest.
+ * Anything not listed is shown under its raw name.
+ */
+const KNOWN_TOOLS: readonly { pattern: RegExp; label: string }[] = [{ pattern: /suno/i, label: "Made with Suno (AI music)" }];
+
+/** Friendly label for a recognised tool (e.g. a Suno song), or `null` to show the raw tool name. */
+export function knownToolLabel(s: ProvenanceSignals): string | null {
+  const c = s.c2pa;
+  if (!c) return null;
+  const names = [c.tool, c.signer, ...c.otherTools].filter((n): n is string => Boolean(n));
+  for (const known of KNOWN_TOOLS) {
+    if (names.some((n) => known.pattern.test(n))) return known.label;
+  }
+  return null;
 }
 
 /** One-line plain-words summary of the strongest claim, e.g. "Fully AI-generated". */

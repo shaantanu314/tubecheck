@@ -9,17 +9,21 @@
 import {
   EMPTY_ANSWERS,
   FOOTER_NOTE,
+  MUSIC_OPTIONS,
   ROLE_OPTIONS,
   VERDICT_LABELS,
+  VOICE_OPTIONS,
   escapeMd,
   verdict as platformVerdict,
   type Answers,
   type AiRole,
+  type MusicKind,
   type PlatformVerdict,
   type Verdict,
+  type VoiceKind,
 } from "./aiLabelVerdict";
 import { PLATFORM_ORDER } from "./aiLabelRules";
-import { buildSignals, summariseSignals, type ProvenanceSignals } from "./provenance";
+import { buildSignals, isAudioFile, knownToolLabel, summariseSignals, type ProvenanceSignals } from "./provenance";
 
 export const MAX_PROJECT_FILES = 30;
 
@@ -86,13 +90,17 @@ export function defaultFinalIndex(files: readonly { name: string; size: number }
 }
 
 function toolOf(s: ProvenanceSignals): string {
-  return s.c2pa?.tool ?? s.c2pa?.otherTools[0] ?? "IPTC metadata (no tool named)";
+  return knownToolLabel(s) ?? s.c2pa?.tool ?? s.c2pa?.otherTools[0] ?? "IPTC metadata (no tool named)";
 }
 
-export function provenanceLostWarning(count: number): string {
+/** `audioCount` is how many of those sources are audio files (voice or music). */
+export function provenanceLostWarning(count: number, audioCount = 0): string {
   const clips = count === 1 ? "1 source clip" : `${count} source clips`;
   const these = count === 1 ? "this clip" : "these clips";
-  return `Your export dropped the AI metadata from ${clips}. Platforms can still detect ${these} (e.g. via SynthID), so you should still disclose.`;
+  const base = `Your export dropped the AI metadata from ${clips}. Platforms can still detect ${these} (e.g. via SynthID), so you should still disclose.`;
+  if (audioCount <= 0) return base;
+  const which = audioCount === 1 ? "1 of them is an audio file" : `${audioCount} of them are audio files`;
+  return `${base} ${which} (voice or music): audio tools mark their files too, and mixing audio into a video usually drops that.`;
 }
 
 /** An untrusted C2PA signer means the platform may not read the manifest, so it doesn't count as a sure label. */
@@ -141,12 +149,14 @@ export function projectVerdict(files: readonly ProjectFile[], answers: Answers =
     finalName: final?.name ?? null,
     finalHasAi,
     provenanceLost,
-    warning: provenanceLost ? provenanceLostWarning(aiSources.length) : null,
+    warning: provenanceLost ? provenanceLostWarning(aiSources.length, aiSources.filter((f) => isAudioFile(f.name)).length) : null,
     platforms,
   };
 }
 
 const ROLE_TEXT: Record<AiRole, string> = Object.fromEntries(ROLE_OPTIONS.map((o) => [o.value, o.label])) as Record<AiRole, string>;
+const VOICE_TEXT: Record<VoiceKind, string> = Object.fromEntries(VOICE_OPTIONS.map((o) => [o.value, o.label])) as Record<VoiceKind, string>;
+const MUSIC_TEXT: Record<MusicKind, string> = Object.fromEntries(MUSIC_OPTIONS.map((o) => [o.value, o.label])) as Record<MusicKind, string>;
 const yn = (v: boolean | null) => (v === null ? "not answered" : v ? "yes" : "no");
 
 /** Markdown for "Copy as Markdown" on the project summary. File names stay in the browser. */
@@ -176,7 +186,8 @@ export function buildProjectMarkdown(args: {
   lines.push(`- **What AI did:** ${answers.role ? ROLE_TEXT[answers.role] : "not answered"}`);
   lines.push(`- **Could be mistaken for real:** ${yn(answers.mistakable)}`);
   lines.push(`- **Real person saying or doing something they didn't:** ${yn(answers.realPerson)}`);
-  lines.push(`- **AI music or voice is the focus:** ${yn(answers.aiAudioFocus)}`);
+  lines.push(`- **Synthetic voice:** ${answers.voice ? VOICE_TEXT[answers.voice] : "not answered"}`);
+  lines.push(`- **AI music:** ${answers.music ? MUSIC_TEXT[answers.music] : "not answered"}`);
   lines.push("", "## Verdict per platform (strictest across all files)", "");
   lines.push("| Platform | Verdict | Why | Where to set it |", "| --- | --- | --- | --- |");
   for (const v of result.platforms) {

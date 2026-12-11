@@ -34,7 +34,7 @@ const veo = (name: string): ProjectFile => ({ name, role: "source", signals: c2p
 const source = (name: string, signals: ProvenanceSignals = clean): ProjectFile => ({ name, role: "source", signals });
 const final = (name: string, signals: ProvenanceSignals = clean): ProjectFile => ({ name, role: "final", signals });
 
-const realistic: Answers = { role: "fully-ai", mistakable: true, realPerson: false, aiAudioFocus: false };
+const realistic: Answers = { role: "fully-ai", mistakable: true, realPerson: false, voice: "none", music: "no" };
 
 describe("projectVerdict", () => {
   it("all clean: no AI signals, no warning, verdict comes from the answers", () => {
@@ -118,6 +118,40 @@ describe("projectVerdict", () => {
       { tool: "Google C2PA Core Generator Library", count: 2 },
       { tool: "IPTC metadata (no tool named)", count: 1 },
     ]);
+  });
+});
+
+describe("audio sources", () => {
+  const suno = buildSignals(
+    parseManifestStore({
+      active_manifest: "m",
+      manifests: {
+        m: {
+          claim_generator_info: [{ name: "Suno" }],
+          signature_info: { common_name: "Suno Credentials" },
+          assertions: [{ label: "c2pa.actions.v2", data: { actions: [{ action: "c2pa.created", digitalSourceType: `${IPTC}trainedAlgorithmicMedia` }] } }],
+        },
+      },
+      validation_state: "Trusted",
+      validation_status: [],
+    }),
+    null,
+  );
+
+  it("an audio source with AI signals counts, grouped under its friendly tool name", () => {
+    const r = projectVerdict([source("song.mp3", suno), veo("clip.mp4"), final("export.mp4")], EMPTY_ANSWERS);
+    expect(r.sourcesWithAi).toBe(2);
+    expect(r.aiTools).toContainEqual({ tool: "Made with Suno (AI music)", count: 1 });
+  });
+
+  it("the provenance-lost warning mentions audio when the export lost it", () => {
+    const r = projectVerdict([source("song.mp3", suno), veo("clip.mp4"), final("export.mp4")], EMPTY_ANSWERS);
+    expect(r.warning).toContain("dropped the AI metadata from 2 source clips");
+    expect(r.warning).toContain("1 of them is an audio file (voice or music)");
+  });
+
+  it("no audio sources: the warning text is unchanged", () => {
+    expect(projectVerdict([veo("clip.mp4"), final("export.mp4")], EMPTY_ANSWERS).warning).not.toMatch(/audio/);
   });
 });
 

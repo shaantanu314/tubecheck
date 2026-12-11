@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   ACCEPT_ATTRIBUTE,
+  AUDIO_NO_SIGNALS_NOTE,
   MAX_LABEL_FILE_BYTES,
   NO_SIGNALS_MESSAGE,
   buildSignals,
   classifySourceType,
   describeSourceType,
+  isAudioFile,
   isImageFile,
+  knownToolLabel,
   parseManifestStore,
   parseXmpDigitalSourceType,
   shortSourceType,
@@ -229,5 +232,51 @@ describe("validateLabelFile", () => {
     expect(ACCEPT_ATTRIBUTE).toContain(".wav");
     expect(isImageFile("x.PNG")).toBe(true);
     expect(isImageFile("x.mp4")).toBe(false);
+  });
+});
+
+describe("audio files", () => {
+  /** A Suno-style manifest: signed by Suno's tool, source type "trained model". */
+  const sunoStore = {
+    active_manifest: "urn:c2pa:suno-1",
+    manifests: {
+      "urn:c2pa:suno-1": {
+        claim_generator_info: [{ name: "Suno", version: "1.0" }],
+        signature_info: { issuer: "Suno, Inc.", common_name: "Suno Credentials" },
+        assertions: [{ label: "c2pa.actions.v2", data: { actions: [{ action: "c2pa.created", digitalSourceType: `${IPTC}trainedAlgorithmicMedia` }] } }],
+      },
+    },
+    validation_state: "Trusted",
+    validation_status: [],
+  };
+
+  it("labels a Suno-style claim as made with Suno, and still counts it as an AI signal", () => {
+    const s = buildSignals(parseManifestStore(sunoStore), null);
+    expect(knownToolLabel(s)).toBe("Made with Suno (AI music)");
+    expect(s.hasAiSignal).toBe(true);
+  });
+
+  it("matches on the signer when the claim generator doesn't name the tool", () => {
+    const store = structuredClone(sunoStore);
+    store.manifests["urn:c2pa:suno-1"].claim_generator_info = [{ name: "C2PA Library", version: "1.0" }];
+    expect(knownToolLabel(buildSignals(parseManifestStore(store), null))).toBe("Made with Suno (AI music)");
+  });
+
+  it("shows unknown generators under their raw name (no friendly label)", () => {
+    const s = buildSignals(parseManifestStore(googleTrusted), null);
+    expect(knownToolLabel(s)).toBeNull();
+    expect(s.c2pa?.tool).toBe("Google C2PA Core Generator Library");
+  });
+
+  it("a plain mp3 has no signals and no friendly label", () => {
+    const plain = buildSignals(null, null);
+    expect(plain.hasAnySignal).toBe(false);
+    expect(knownToolLabel(plain)).toBeNull();
+    expect(isAudioFile("voiceover.mp3")).toBe(true);
+    expect(isAudioFile("song.WAV")).toBe(true);
+    expect(isAudioFile("clip.mp4")).toBe(false);
+    expect(AUDIO_NO_SIGNALS_NOTE).toBe(
+      "Some voice and music tools hide a watermark instead of metadata (for example ElevenLabs). We can't read those here, so no metadata is not proof the audio isn't AI.",
+    );
   });
 });

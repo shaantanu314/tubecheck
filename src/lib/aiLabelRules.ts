@@ -20,6 +20,13 @@ export type DisputeGuide = {
 
 export type PlatformId = "youtube" | "instagram" | "facebook" | "tiktok";
 
+/** What a platform says about one kind of audio. `text` is the plain-words rule; the source and date are shown on the verdict. */
+export type AudioRule = {
+  text: string;
+  sourceUrl: string;
+  lastVerified: string;
+};
+
 export type AiLabelRule = {
   id: PlatformId;
   name: string;
@@ -38,6 +45,8 @@ export type AiLabelRule = {
   permanence: string;
   /** What happens when AI content isn't disclosed. */
   consequences: string;
+  /** Synthetic voice and AI music: what the platform's rule says, with its own source and date. */
+  audio: { voice: AudioRule; music: AudioRule };
   /** Exactly where the creator ticks the disclosure. */
   toggle: string;
   /** "Label wrong, or reach dropped?" guide shown on /label-check. */
@@ -48,6 +57,11 @@ export type AiLabelRule = {
 };
 
 export const RULES_LAST_VERIFIED = "2026-12-04";
+/** The voice and music entries were read a day later than the rest of the table. */
+export const AUDIO_RULES_VERIFIED = "2026-12-05";
+
+/** Where a TTS rule isn't stated, the answer is "no platform rule found", not "allowed". */
+export const NO_TTS_RULE = "no platform rule found; disclose if a listener could mistake it for a real person";
 
 export const AI_LABEL_RULES: Record<PlatformId, AiLabelRule> = {
   youtube: {
@@ -67,6 +81,18 @@ export const AI_LABEL_RULES: Record<PlatformId, AiLabelRule> = {
     },
     permanence: "Labels from C2PA “fully AI” and from YouTube's own AI tools can't be adjusted.",
     consequences: "A label doesn't hurt reach or monetisation. Repeatedly not disclosing can lead to content removal or YouTube Partner Program suspension.",
+    audio: {
+      voice: {
+        text: "Disclose a voice that makes a real person appear to say something they didn't. Cloning your own voice for voice-overs or dubs, and voice or audio repair, are minor edits that need no disclosure. The page doesn't name text-to-speech narration, so a generic synthetic voice is exempt unless it imitates a real person.",
+        sourceUrl: "https://support.google.com/youtube/answer/14328491",
+        lastVerified: AUDIO_RULES_VERIFIED,
+      },
+      music: {
+        text: "Disclose music that the video is mainly about when it was made with AI. For music partners YouTube sorts tracks into Fully, Partly or No generative AI (a track downloaded from a text-to-music generator is Fully; AI mastering and pitch correction are No).",
+        sourceUrl: "https://support.google.com/youtube/answer/17124251",
+        lastVerified: AUDIO_RULES_VERIFIED,
+      },
+    },
     toggle: "YouTube Studio → Upload → Details → “Altered or synthetic content” (shown as “AI use” in some versions)",
     disputeSteps: {
       steps: [
@@ -98,6 +124,18 @@ export const AI_LABEL_RULES: Record<PlatformId, AiLabelRule> = {
     },
     permanence: "Not stated by Instagram. Review requests are answered in about 3 days.",
     consequences: "Unlabelled realistic AI content is not recommended to people who don't follow you. Repeat offences can cost recommendations for the whole profile.",
+    audio: {
+      voice: {
+        text: "Meta's rule covers audio someone could reasonably mistake for a real recording. It doesn't name text-to-speech: no platform rule found for a generic synthetic voice.",
+        sourceUrl: "https://techcrunch.com/2026/12/02/instagram-cracks-down-on-undisclosed-realistic-ai-generated-content/",
+        lastVerified: AUDIO_RULES_VERIFIED,
+      },
+      music: {
+        text: "Meta's rule covers audio someone could reasonably mistake for a real recording. It doesn't single out AI music as a focus: no platform rule found.",
+        sourceUrl: "https://techcrunch.com/2026/12/02/instagram-cracks-down-on-undisclosed-realistic-ai-generated-content/",
+        lastVerified: AUDIO_RULES_VERIFIED,
+      },
+    },
     toggle: "Instagram → new post → Advanced settings → “AI label”",
     disputeSteps: {
       steps: [
@@ -127,6 +165,18 @@ export const AI_LABEL_RULES: Record<PlatformId, AiLabelRule> = {
     },
     permanence: "Not stated by Meta. Pages that repeatedly post unlabelled AI content can get an “AI-generated Page” label.",
     consequences: "Unlabelled realistic AI content is not recommended to non-followers; repeat offences can cost recommendations at profile level.",
+    audio: {
+      voice: {
+        text: "Meta's rule covers audio someone could reasonably mistake for a real recording. It doesn't name text-to-speech: no platform rule found for a generic synthetic voice.",
+        sourceUrl: "https://www.engadget.com/2333080/meta-will-start-penalizing-accounts-that-dont-label-realistic-ai-content/",
+        lastVerified: AUDIO_RULES_VERIFIED,
+      },
+      music: {
+        text: "Meta's rule covers audio someone could reasonably mistake for a real recording. It doesn't single out AI music as a focus: no platform rule found.",
+        sourceUrl: "https://www.engadget.com/2333080/meta-will-start-penalizing-accounts-that-dont-label-realistic-ai-content/",
+        lastVerified: AUDIO_RULES_VERIFIED,
+      },
+    },
     toggle: "Facebook → create post → “AI label” in the post settings",
     disputeSteps: {
       steps: [
@@ -152,6 +202,18 @@ export const AI_LABEL_RULES: Record<PlatformId, AiLabelRule> = {
     },
     permanence: "Labels added from C2PA or TikTok effects can't be removed.",
     consequences: "Unlabelled AI content can be removed.",
+    audio: {
+      voice: {
+        text: "TikTok asks for a label on AI content with realistic images, audio or video. It gives no text-to-speech-specific rule: no platform rule found for a generic synthetic voice.",
+        sourceUrl: "https://support.tiktok.com/en/using-tiktok/creating-videos/ai-generated-content",
+        lastVerified: AUDIO_RULES_VERIFIED,
+      },
+      music: {
+        text: "AI-generated content with realistic audio must be labelled, which includes AI music that is the focus of the video.",
+        sourceUrl: "https://support.tiktok.com/en/using-tiktok/creating-videos/ai-generated-content",
+        lastVerified: AUDIO_RULES_VERIFIED,
+      },
+    },
     toggle: "TikTok → post screen → More options → “AI-generated content”",
     disputeSteps: {
       steps: ["TikTok: see TikTok's own help for how to dispute a label."],

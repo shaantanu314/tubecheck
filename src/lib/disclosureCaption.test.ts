@@ -3,7 +3,7 @@ import { disclosureCaption } from "./disclosureCaption";
 import { EMPTY_ANSWERS, type Answers } from "./aiLabelVerdict";
 import { CAPTION_TOGGLE_NOTE, LABEL_RESEARCH, RESEARCH_SUMMARY, STYLE_NOTE } from "./aiLabelResearch";
 
-const a = (over: Partial<Answers>): Answers => ({ role: "fully-ai", mistakable: true, realPerson: false, aiAudioFocus: false, ...over });
+const a = (over: Partial<Answers>): Answers => ({ role: "fully-ai", mistakable: true, realPerson: false, voice: "none", music: "no", ...over });
 
 describe("disclosureCaption", () => {
   it("says what AI did without naming tools", () => {
@@ -15,21 +15,37 @@ describe("disclosureCaption", () => {
   });
 
   it("all AI: visuals, voiceover and music, each with its tool", () => {
-    expect(disclosureCaption(a({ aiAudioFocus: true }), ["Veo 3.1", "ElevenLabs", "Suno"])).toBe(
+    expect(disclosureCaption(a({ voice: "generic-tts", music: "main-focus" }), ["Veo 3.1", "ElevenLabs", "Suno"])).toBe(
       "AI used for: the visuals (Veo 3.1), the voiceover (ElevenLabs) and the music (Suno).",
     );
   });
 
   it("voice only: when the only AI tool named makes a voice, the caption is about the voiceover", () => {
-    expect(disclosureCaption(a({ aiAudioFocus: true }), ["ElevenLabs"])).toBe("AI used for: the voiceover (ElevenLabs).");
+    expect(disclosureCaption(a({ voice: "generic-tts" }), ["ElevenLabs"])).toBe("AI used for: the voiceover (ElevenLabs).");
   });
 
   it("music only", () => {
-    expect(disclosureCaption(a({ aiAudioFocus: true }), ["Suno"])).toBe("AI used for: the music (Suno).");
+    expect(disclosureCaption(a({ music: "main-focus" }), ["Suno"])).toBe("AI used for: the music (Suno).");
   });
 
-  it("AI music or voice as the focus with no tool named", () => {
-    expect(disclosureCaption(a({ aiAudioFocus: true }))).toBe("AI used for: the visuals and the music or voiceover.");
+  it("a synthetic voice with no tool named adds the voiceover", () => {
+    for (const voice of ["generic-tts", "own-clone", "imitates-other"] as const) {
+      expect(disclosureCaption(a({ voice }))).toBe("AI used for: the visuals and the voiceover.");
+    }
+  });
+
+  it("AI music (main focus or background) with no tool named adds the music", () => {
+    expect(disclosureCaption(a({ music: "main-focus" }))).toBe("AI used for: the visuals and the music.");
+    expect(disclosureCaption(a({ music: "background" }))).toBe("AI used for: the visuals and the music.");
+  });
+
+  it("synthetic voice and AI music together, no tools named", () => {
+    expect(disclosureCaption(a({ voice: "generic-tts", music: "main-focus" }))).toBe("AI used for: the visuals, the voiceover and the music.");
+  });
+
+  it("no synthetic voice and no AI music adds nothing", () => {
+    expect(disclosureCaption(a({ voice: "none", music: "no" }))).toBe("AI used for: the visuals.");
+    expect(disclosureCaption(a({ voice: null, music: null }))).toBe("AI used for: the visuals.");
   });
 
   it("real footage changed by AI says so and doesn't claim the footage is AI", () => {
@@ -38,7 +54,7 @@ describe("disclosureCaption", () => {
 
   it("AI-assisted script only needs no disclosure, so there is no caption", () => {
     expect(disclosureCaption(a({ role: "support-only" }), ["ChatGPT"])).toBeNull();
-    expect(disclosureCaption(a({ role: "support-only", aiAudioFocus: true }), ["ElevenLabs"])).toBeNull();
+    expect(disclosureCaption(a({ role: "support-only", voice: "generic-tts", music: "main-focus" }), ["ElevenLabs"])).toBeNull();
   });
 
   it("minor AI edits and unanswered questions give no caption", () => {

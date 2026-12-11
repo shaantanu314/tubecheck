@@ -41,7 +41,8 @@ function answerRealisticAi() {
   const no = screen.getAllByRole("radio", { name: "No" });
   fireEvent.click(yes[0]);
   fireEvent.click(no[1]);
-  fireEvent.click(no[2]);
+  fireEvent.click(screen.getByRole("radio", { name: "No synthetic voice" }));
+  fireEvent.click(screen.getByRole("radio", { name: "No AI-generated music" }));
 }
 
 describe("needsDisclosure", () => {
