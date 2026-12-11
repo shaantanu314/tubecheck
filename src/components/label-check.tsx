@@ -1,7 +1,9 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { readFileSignals } from "@/lib/c2paBrowser";
+import { sha256File, type HashState } from "@/lib/fileHash";
+import { ProvenanceRecordPanel, type PanelFile } from "./provenance-record";
 import { extractFrames, type Frames } from "@/lib/framesBrowser";
 import { frameSourceOf } from "@/lib/frames";
 import { requestRealism } from "@/lib/realismClient";
@@ -61,11 +63,17 @@ type Entry = {
   status: "reading" | "done" | "error";
   signals?: ProvenanceSignals;
   error?: string;
+  /** SHA-256 for the provenance record, computed in this tab. */
+  hash: HashState;
 };
 
 type ReadSignals = (file: File) => Promise<ProvenanceSignals>;
+type HashFile = (file: File, opts: { onProgress: (doneBytes: number, totalBytes: number) => void; signal: AbortSignal }) => Promise<string>;
 type ExtractFrames = (file: File) => Promise<Frames>;
 type AskRealism = (images: readonly string[], kind: RealismKind) => Promise<RealismResponse>;
+
+/** Files that never get read have nothing to hash. */
+const ERROR_HASH: HashState = { status: "error" };
 
 const TRI_WORDS: Record<Tri, string> = { yes: "Yes", no: "No", "not-checked": "Not checked" };
 
@@ -356,12 +364,15 @@ function AiLook({
 function Verdicts({
   fileName,
   file,
+  record,
   signals,
   extract,
   ask,
 }: {
   fileName: string;
   file?: File;
+  /** What the provenance record needs from the entry. */
+  record: { id: number; size: number; hash: HashState };
   signals: ProvenanceSignals;
   extract: ExtractFrames;
   ask: AskRealism;
@@ -405,6 +416,7 @@ function Verdicts({
         }
       />
       <p className="text-xs text-muted">{FOOTER_NOTE}</p>
+      <ProvenanceRecordPanel files={[{ id: record.id, name: fileName, sizeBytes: record.size, hash: record.hash, signals, role: "single" }]} answers={answers} />
     </section>
   );
 }
@@ -413,7 +425,7 @@ function Verdicts({
  * Several files at once: one is the final export, the rest are the sources it was built from. Editing strips
  * C2PA, so the summary checks the sources and the export together. Everything stays in this tab.
  */
-function ProjectSummary({ files, finalId, onPickFinal }: { files: { id: number; name: string; signals: ProvenanceSignals }[]; finalId: number | null; onPickFinal: (id: number | "none") => void }) {
+function ProjectSummary({ files, finalId, onPickFinal }: { files: { id: number; name: string; size: number; hash: HashState; signals: ProvenanceSignals }[]; finalId: number | null; onPickFinal: (id: number | "none") => void }) {
   const [answers, setAnswers] = useState<Answers>(EMPTY_ANSWERS);
   const uid = useId();
   const projectFiles: ProjectFile[] = files.map((f) => ({ name: f.name, role: f.id === finalId ? "final" : "source", signals: f.signals }));
@@ -474,16 +486,22 @@ function ProjectSummary({ files, finalId, onPickFinal }: { files: { id: number; 
       <HowToSayIt answers={answers} results={result.platforms} />
       <CopyButton build={() => buildProjectMarkdown({ files: projectFiles, answers, generatedOn: new Date().toISOString().slice(0, 10) })} />
       <p className="text-xs text-muted">{FOOTER_NOTE}</p>
+      <ProvenanceRecordPanel
+        files={files.map((f): PanelFile => ({ id: f.id, name: f.name, sizeBytes: f.size, hash: f.hash, signals: f.signals, role: f.id === finalId ? "final" : "source" }))}
+        answers={answers}
+      />
     </section>
   );
 }
 
 export function LabelCheck({
   readSignals = readFileSignals,
+  hashFile = sha256File,
   extract = extractFrames,
   ask = requestRealism,
 }: {
   readSignals?: ReadSignals;
+  hashFile?: HashFile;
   extract?: ExtractFrames;
   ask?: AskRealism;
 }) {
@@ -494,10 +512,44 @@ export function LabelCheck({
   const nextId = useRef(1);
   // Files are read one at a time so a big batch doesn't hold several files in memory at once.
   const queue = useRef<Promise<void>>(Promise.resolve());
+  // Hashing is a second one-at-a-time queue, so a 500 MB hash doesn't hold up reading the next file's signals.
+  const hashQueue = useRef<Promise<void>>(Promise.resolve());
+  const hashControllers = useRef(new Map<number, AbortController>());
   const inputId = useId();
 
   function patch(id: number, change: Partial<Entry>) {
     setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, ...change } : e)));
+  }
+
+  // Leaving the page (or removing a file) stops its hashing.
+  useEffect(() => {
+    const controllers = hashControllers.current;
+    return () => controllers.forEach((c) => c.abort());
+  }, []);
+
+  function removeEntry(id: number) {
+    hashControllers.current.get(id)?.abort();
+    hashControllers.current.delete(id);
+    setEntries((prev) => prev.filter((p) => p.id !== id));
+  }
+
+  function startHash(id: number, file: File) {
+    const controller = new AbortController();
+    hashControllers.current.set(id, controller);
+    hashQueue.current = hashQueue.current.then(async () => {
+      if (controller.signal.aborted) return;
+      try {
+        const sha256 = await hashFile(file, {
+          signal: controller.signal,
+          onProgress: (doneBytes, totalBytes) => patch(id, { hash: { status: "hashing", doneBytes, totalBytes } }),
+        });
+        patch(id, { hash: { status: "done", sha256 } });
+      } catch {
+        if (!controller.signal.aborted) patch(id, { hash: { status: "error" } });
+      } finally {
+        hashControllers.current.delete(id);
+      }
+    });
   }
 
   function addFiles(list: FileList | File[]) {
@@ -510,16 +562,17 @@ export function LabelCheck({
     for (const file of files) {
       const id = nextId.current++;
       if (accepted >= room) {
-        added.push({ id, name: file.name, size: file.size, status: "error", error: `Only ${MAX_PROJECT_FILES} files at a time. Remove a file to add this one.` });
+        added.push({ id, name: file.name, size: file.size, status: "error", hash: ERROR_HASH, error: `Only ${MAX_PROJECT_FILES} files at a time. Remove a file to add this one.` });
         continue;
       }
       accepted++;
       const problem = validateLabelFile(file);
       if (problem) {
-        added.push({ id, name: file.name, size: file.size, status: "error", error: problem });
+        added.push({ id, name: file.name, size: file.size, status: "error", hash: ERROR_HASH, error: problem });
         continue;
       }
-      added.push({ id, name: file.name, size: file.size, file, status: "reading" });
+      added.push({ id, name: file.name, size: file.size, file, status: "reading", hash: { status: "hashing", doneBytes: 0, totalBytes: file.size } });
+      startHash(id, file);
       queue.current = queue.current.then(async () => {
         try {
           patch(id, { status: "done", signals: await readSignals(file) });
@@ -532,7 +585,7 @@ export function LabelCheck({
   }
 
   const projectMode = entries.length >= 2;
-  const done = entries.flatMap((e) => (e.status === "done" && e.signals ? [{ id: e.id, name: e.name, size: e.size, signals: e.signals }] : []));
+  const done = entries.flatMap((e) => (e.status === "done" && e.signals ? [{ id: e.id, name: e.name, size: e.size, hash: e.hash, signals: e.signals }] : []));
   // An explicit pick wins; if that file was removed, fall back to the largest video again.
   let finalId: number | null = null;
   if (finalChoice !== "none") {
@@ -599,7 +652,7 @@ export function LabelCheck({
                 <h3 className="min-w-0 break-words font-semibold">{e.name}</h3>
                 <button
                   type="button"
-                  onClick={() => setEntries((prev) => prev.filter((p) => p.id !== e.id))}
+                  onClick={() => removeEntry(e.id)}
                   className="shrink-0 text-sm text-muted underline underline-offset-4 hover:text-foreground"
                   aria-label={`Remove ${e.name}`}
                 >
@@ -611,7 +664,7 @@ export function LabelCheck({
                 {e.status === "error" && <p className="text-sm text-risk-high">{e.error}</p>}
                 {e.status === "done" && e.signals && <Result signals={e.signals} fileName={e.name} />}
               </div>
-              {e.status === "done" && e.signals && !projectMode && <Verdicts fileName={e.name} file={e.file} signals={e.signals} extract={extract} ask={ask} />}
+              {e.status === "done" && e.signals && !projectMode && <Verdicts fileName={e.name} file={e.file} record={{ id: e.id, size: e.size, hash: e.hash }} signals={e.signals} extract={extract} ask={ask} />}
             </li>
           ))}
         </ul>
