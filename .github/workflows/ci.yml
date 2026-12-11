@@ -1,0 +1,41 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # DB tests: the dedicated Atlas test cluster if MONGODB_URI_TEST is set, otherwise a local
+      # single-node replica set (so Better Auth transactions work the same way as on Atlas).
+      - name: Choose test database
+        env:
+          ATLAS_TEST_URI: ${{ secrets.MONGODB_URI_TEST }}
+        run: |
+          if [ -n "$ATLAS_TEST_URI" ]; then
+            echo "Using the Atlas test cluster"
+            echo "MONGODB_URI_TEST=$ATLAS_TEST_URI" >> "$GITHUB_ENV"
+          else
+            echo "MONGODB_URI_TEST not set — starting a local MongoDB replica set"
+            docker run -d --name mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all >/dev/null
+            for i in $(seq 1 30); do docker exec mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok' >/dev/null 2>&1 && break; sleep 2; done
+            docker exec mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})' >/dev/null
+            echo "MONGODB_URI_TEST=mongodb://localhost:27017/?replicaSet=rs0&directConnection=true" >> "$GITHUB_ENV"
+          fi
+      - name: Run checks
+        run: bash scripts/ci.sh
