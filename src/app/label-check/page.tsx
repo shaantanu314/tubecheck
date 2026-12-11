@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { DisputeGuide } from "@/components/dispute-guide";
 import { LabelCheck } from "@/components/label-check";
 
 export const metadata = {
@@ -23,6 +24,7 @@ export default function LabelCheckPage() {
         clips did.
       </p>
       <LabelCheck />
+      <DisputeGuide />
       <Link href="/" className="font-medium text-link underline underline-offset-4">
         Back to home
       </Link>

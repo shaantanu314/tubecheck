@@ -5,6 +5,19 @@
  */
 import type { AiClass } from "./provenance";
 
+/** What a creator can do when a label looks wrong or reach dropped. Only steps the platform has published. */
+export type DisputeGuide = {
+  /** Plain-language steps, in order. */
+  steps: readonly string[];
+  /** Cases where changing or appealing doesn't work, and why. Empty when the platform doesn't say. */
+  cannotChange: readonly string[];
+  /** What we can't promise or didn't research. */
+  caveat: string;
+  sourceUrl: string;
+  /** ISO date the Researcher last read the source. */
+  lastVerified: string;
+};
+
 export type PlatformId = "youtube" | "instagram" | "facebook" | "tiktok";
 
 export type AiLabelRule = {
@@ -27,6 +40,8 @@ export type AiLabelRule = {
   consequences: string;
   /** Exactly where the creator ticks the disclosure. */
   toggle: string;
+  /** "Label wrong, or reach dropped?" guide shown on /label-check. */
+  disputeSteps: DisputeGuide;
   sourceUrl: string;
   /** ISO date the Researcher last checked this entry against the source. */
   lastVerified: string;
@@ -53,6 +68,21 @@ export const AI_LABEL_RULES: Record<PlatformId, AiLabelRule> = {
     permanence: "Labels from C2PA “fully AI” and from YouTube's own AI tools can't be adjusted.",
     consequences: "A label doesn't hurt reach or monetisation. Repeatedly not disclosing can lead to content removal or YouTube Partner Program suspension.",
     toggle: "YouTube Studio → Upload → Details → “Altered or synthetic content” (shown as “AI use” in some versions)",
+    disputeSteps: {
+      steps: [
+        "Open the video in YouTube Studio and go to its Details, where you answered the AI disclosure survey.",
+        "In most cases you can change the disclosure by selecting No in the AI disclosure survey, if the content isn't realistic altered or synthetic content.",
+        "If the content really is realistic and AI-made or AI-changed, leave the disclosure on.",
+      ],
+      cannotChange: [
+        "Content made with YouTube's own AI tools.",
+        "Content that carries C2PA metadata.",
+        "Content YouTube has manually reviewed.",
+      ],
+      caveat: "For those cases YouTube says the label can't be adjusted, so changing it is pointless: disclose correctly next time instead.",
+      sourceUrl: "https://support.google.com/youtube/answer/14328491",
+      lastVerified: "2026-12-05",
+    },
     sourceUrl: "https://support.google.com/youtube/answer/14328491",
     lastVerified: RULES_LAST_VERIFIED,
   },
@@ -69,6 +99,19 @@ export const AI_LABEL_RULES: Record<PlatformId, AiLabelRule> = {
     permanence: "Not stated by Instagram. Review requests are answered in about 3 days.",
     consequences: "Unlabelled realistic AI content is not recommended to people who don't follow you. Repeat offences can cost recommendations for the whole profile.",
     toggle: "Instagram → new post → Advanced settings → “AI label”",
+    disputeSteps: {
+      steps: [
+        "Instagram notifies profiles it thinks feature an AI-generated person and lack the label. Check your notifications.",
+        "Open Account Status to see which recommendation limits apply to you.",
+        "If the content is AI and the label applies, add the label. Instagram says adding it also restores eligibility.",
+        "If a limit was made in error, appeal it from Account Status.",
+        "Requests to review a single post have been answered in about 3 days. Meta's help article for this wasn't read for this guide, so no further steps are given.",
+      ],
+      cannotChange: [],
+      caveat: "Meta does not say what evidence it wants; we can't promise an outcome.",
+      sourceUrl: "https://creators.instagram.com/blog/ai-generated-profile-label",
+      lastVerified: "2026-12-05",
+    },
     sourceUrl: "https://techcrunch.com/2026/12/02/instagram-cracks-down-on-undisclosed-realistic-ai-generated-content/",
     lastVerified: RULES_LAST_VERIFIED,
   },
@@ -85,6 +128,15 @@ export const AI_LABEL_RULES: Record<PlatformId, AiLabelRule> = {
     permanence: "Not stated by Meta. Pages that repeatedly post unlabelled AI content can get an “AI-generated Page” label.",
     consequences: "Unlabelled realistic AI content is not recommended to non-followers; repeat offences can cost recommendations at profile level.",
     toggle: "Facebook → create post → “AI label” in the post settings",
+    disputeSteps: {
+      steps: [
+        "Meta applies one AI-label rule across Instagram and Facebook. The only dispute steps Meta has published that we have read are Instagram's (see Instagram above).",
+      ],
+      cannotChange: [],
+      caveat: "We haven't researched Facebook's own screens, so no Facebook-specific steps are given. Meta does not say what evidence it wants; we can't promise an outcome.",
+      sourceUrl: "https://creators.instagram.com/blog/ai-generated-profile-label",
+      lastVerified: "2026-12-05",
+    },
     sourceUrl: "https://www.engadget.com/2333080/meta-will-start-penalizing-accounts-that-dont-label-realistic-ai-content/",
     lastVerified: RULES_LAST_VERIFIED,
   },
@@ -101,6 +153,13 @@ export const AI_LABEL_RULES: Record<PlatformId, AiLabelRule> = {
     permanence: "Labels added from C2PA or TikTok effects can't be removed.",
     consequences: "Unlabelled AI content can be removed.",
     toggle: "TikTok → post screen → More options → “AI-generated content”",
+    disputeSteps: {
+      steps: ["TikTok: see TikTok's own help for how to dispute a label."],
+      cannotChange: ["Labels added from C2PA or TikTok's own AI effects can't be removed."],
+      caveat: "We haven't researched TikTok's dispute flow yet.",
+      sourceUrl: "https://support.tiktok.com/en/using-tiktok/creating-videos/ai-generated-content",
+      lastVerified: "2026-12-05",
+    },
     sourceUrl: "https://support.tiktok.com/en/using-tiktok/creating-videos/ai-generated-content",
     lastVerified: RULES_LAST_VERIFIED,
   },

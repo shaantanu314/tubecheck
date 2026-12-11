@@ -28,6 +28,7 @@ import {
   type Verdict,
 } from "@/lib/aiLabelVerdict";
 import { MAX_PROJECT_FILES, buildProjectMarkdown, defaultFinalIndex, projectVerdict, type ProjectFile } from "@/lib/projectCheck";
+import { DisputeAdviceCard } from "./dispute-guide";
 import { HowToSayIt } from "./how-to-say-it";
 import {
   ACCEPT_ATTRIBUTE,
@@ -343,6 +344,7 @@ function Verdicts({
       )}
       <Questionnaire uid={uid} answers={answers} setAnswers={setAnswers} />
       <VerdictCards results={results} />
+      <DisputeAdviceCard verdicts={results.map((r) => r.verdict)} signalsFound={signals.hasAiSignal} />
       <HowToSayIt answers={answers} results={results} />
       <CopyButton
         build={() =>
@@ -422,6 +424,7 @@ function ProjectSummary({ files, finalId, onPickFinal }: { files: { id: number; 
       <Questionnaire uid={uid} answers={answers} setAnswers={setAnswers} />
       <p className="text-sm text-muted">The strictest verdict across all files wins, for each platform.</p>
       <VerdictCards results={result.platforms} />
+      <DisputeAdviceCard verdicts={result.platforms.map((r) => r.verdict)} signalsFound={files.some((f) => f.signals.hasAiSignal)} />
       <HowToSayIt answers={answers} results={result.platforms} />
       <CopyButton build={() => buildProjectMarkdown({ files: projectFiles, answers, generatedOn: new Date().toISOString().slice(0, 10) })} />
       <p className="text-xs text-muted">{FOOTER_NOTE}</p>
