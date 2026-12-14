@@ -235,6 +235,20 @@ function Questionnaire({ uid, answers, setAnswers }: { uid: string; answers: Ans
   );
 }
 
+function ChannelScanCard() {
+  return (
+    <section aria-label="Channel review" className="flex flex-col gap-2 rounded-2xl border border-border bg-surface p-4">
+      <h4 className="font-semibold">Mass-produced channels face a separate review</h4>
+      <p className="text-sm text-muted">
+        YouTube also reviews whole channels for repetitive or reused content. Tube Check can scan your channel for that.
+      </p>
+      <a href="/check" className="w-fit rounded-xl bg-accent px-4 py-2 text-sm font-medium text-white">
+        Scan my channel
+      </a>
+    </section>
+  );
+}
+
 function VerdictCards({ results }: { results: readonly (PlatformVerdict & { fromFiles?: string[] })[] }) {
   return (
     <ul className="grid gap-3 sm:grid-cols-2" aria-label="Verdict per platform">
@@ -402,6 +416,7 @@ function Verdicts({
       <Questionnaire uid={uid} answers={answers} setAnswers={setAnswers} />
       <VerdictCards results={results} />
       <DisputeAdviceCard verdicts={results.map((r) => r.verdict)} signalsFound={signals.hasAiSignal} />
+      <ChannelScanCard />
       <HowToSayIt answers={answers} results={results} />
       <CopyButton
         build={() =>
@@ -483,6 +498,7 @@ function ProjectSummary({ files, finalId, onPickFinal }: { files: { id: number; 
       <p className="text-sm text-muted">The strictest verdict across all files wins, for each platform.</p>
       <VerdictCards results={result.platforms} />
       <DisputeAdviceCard verdicts={result.platforms.map((r) => r.verdict)} signalsFound={files.some((f) => f.signals.hasAiSignal)} />
+      <ChannelScanCard />
       <HowToSayIt answers={answers} results={result.platforms} />
       <CopyButton build={() => buildProjectMarkdown({ files: projectFiles, answers, generatedOn: new Date().toISOString().slice(0, 10) })} />
       <p className="text-xs text-muted">{FOOTER_NOTE}</p>

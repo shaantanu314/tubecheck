@@ -10,6 +10,7 @@ export const navLinks = [
   { href: "/#privacy", label: "Privacy" },
   { href: "/#faq", label: "FAQ" },
   { href: "/label-check", label: "AI label check" },
+  { href: "/will-it-get-an-ai-label", label: "Will it get an AI label?" },
   { href: "/policy", label: "YouTube rules" },
 ];
 
