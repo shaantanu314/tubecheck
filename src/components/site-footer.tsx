@@ -18,6 +18,7 @@ export function SiteFooter({ year }: { year: number }) {
           <Link href="/check" className="text-muted hover:text-foreground">Check my channel</Link>
           <Link href="/policy" className="text-muted hover:text-foreground">YouTube rules</Link>
           <Link href="/label-check" className="text-muted hover:text-foreground">AI label check</Link>
+          <Link href="/will-it-get-an-ai-label" className="text-muted hover:text-foreground">Will it get an AI label?</Link>
           <Link href="/#how-it-works" className="text-muted hover:text-foreground">How it works</Link>
           <Link href="/#faq" className="text-muted hover:text-foreground">FAQ</Link>
           <Link href="/pricing" className="text-muted hover:text-foreground">Pricing</Link>
