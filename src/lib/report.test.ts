@@ -53,6 +53,16 @@ describe("buildReportMarkdown", () => {
     expect(md).toContain("### AI personas related to sensitive topics: Not checked");
   });
 
+  it("adds a Shorts reach row to the export only for Shorts-heavy channels", () => {
+    expect(md).not.toContain("Shorts reach");
+    const shorts = uploads.map((u) => ({ ...u, isShort: true }));
+    const out = buildReportMarkdown({ channelTitle: "C", uploads: shorts, result, generatedOn: "2026-12-02" });
+    expect(out).toContain("### Shorts reach (recommendations): Risk found");
+    expect(out).toContain("About reach, not payment.");
+    expect(out).toContain("may be recommended less");
+    expect(out).toContain("- More: /policy#shorts-reach-h");
+  });
+
   it("contains the summary, reviewer set, ranked videos with fixes and the disclaimer", () => {
     expect(md).toContain("# Tube Check report: My \\*Channel\\*");
     expect(md).toContain("**Overall level:** High (56/100)");

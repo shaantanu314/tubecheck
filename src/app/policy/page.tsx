@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { POLICY_BUCKETS, POLICY_DISCLAIMER, REVIEWER_LOOKS_AT } from "@/lib/policy";
 import type { SignalId } from "@/lib/risk";
+import { SHORTS_REACH_CHECK_YOURSELF, SHORTS_REACH_ID, SHORTS_REACH_NAME, SHORTS_REACH_POLICY as SR } from "@/lib/shortsReach";
 
 export const metadata = {
   title: "YouTube's inauthentic content rules, in plain English — Tube Check",
@@ -89,6 +90,43 @@ export default function PolicyPage() {
           </p>
         </section>
       ))}
+
+      <section aria-labelledby={`${SHORTS_REACH_ID}-h`} className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5">
+        <h2 id={`${SHORTS_REACH_ID}-h`} className="text-xl font-semibold">
+          {SHORTS_REACH_NAME}
+        </h2>
+        <p>{SR.summary}</p>
+        <div>
+          <h3 className="text-sm font-semibold">Does not count as original (per YouTube&rsquo;s Creator Liaison)</h3>
+          <ul className="mt-1 list-disc pl-5 text-sm">
+            {SR.notOriginal.map((x) => (
+              <li key={x}>{x}</li>
+            ))}
+          </ul>
+        </div>
+        <p className="text-sm">{SR.ownClips}</p>
+        <p className="text-sm">{SR.noWayToCheck}</p>
+        <div>
+          <h3 className="text-sm font-semibold">What to look at yourself</h3>
+          <ul className="mt-1 list-disc pl-5 text-sm">
+            {SHORTS_REACH_CHECK_YOURSELF.map((x) => (
+              <li key={x}>{x}</li>
+            ))}
+          </ul>
+        </div>
+        <p className="text-xs text-muted">
+          Sources:{" "}
+          {SR.sources.map((src, i) => (
+            <span key={src.href}>
+              {i > 0 && ", "}
+              <a href={src.href} className="text-link underline underline-offset-4" rel="noopener noreferrer">
+                {src.label}
+              </a>
+            </span>
+          ))}
+          . Last checked {SR.lastVerified}. Reported by news outlets; we have not read YouTube&rsquo;s own announcement.
+        </p>
+      </section>
 
       <section aria-labelledby="reviewers-h" className="flex flex-col gap-2">
         <h2 id="reviewers-h" className="text-xl font-semibold">

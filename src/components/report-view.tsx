@@ -32,6 +32,7 @@ import {
   type RiskFilter,
 } from "@/lib/report";
 import { POLICY_BUCKETS } from "@/lib/policy";
+import { SHORTS_REACH_NAME, shortsReach, shortsReachText } from "@/lib/shortsReach";
 import type { Level, RiskResult, SignalBreakdown } from "@/lib/risk";
 import type { Upload, UploadCoverage } from "@/lib/youtube";
 
@@ -108,6 +109,7 @@ const BUCKET_ICON: Record<BucketStatus, string> = { risk: "▲", ok: "✓", "not
 /** One row per YouTube policy bucket: status, the bucket's own score, the videos driving it and what to check by hand. */
 function RulesSection({ result, rows }: { result: RiskResult; rows: readonly ReportRow[] }) {
   const buckets = useMemo(() => bucketSummary(result, POLICY_BUCKETS), [result]);
+  const reach = useMemo(() => shortsReach(result, rows.map((r) => r.upload)), [result, rows]);
   const byId = useMemo(() => new Map(rows.map((r) => [r.upload.videoId, r.upload])), [rows]);
   return (
     <section aria-labelledby="rules-h" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4">
@@ -157,6 +159,46 @@ function RulesSection({ result, rows }: { result: RiskResult; rows: readonly Rep
             </Link>
           </li>
         ))}
+        {reach && (
+          <li className="flex flex-col gap-2 rounded-xl border border-border p-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">{SHORTS_REACH_NAME}</span>
+              <span className={reach.status === "risk" ? "font-semibold text-risk-high" : "text-muted"}>
+                <span aria-hidden="true">{BUCKET_ICON[reach.status]} </span>
+                {BUCKET_STATUS_LABEL[reach.status]}
+              </span>
+            </div>
+            <p className="text-muted">About reach, not payment. {shortsReachText(reach)}</p>
+            {reach.drivingVideoIds.length > 0 && (
+              <p className="break-words">
+                Driving it:{" "}
+                {reach.drivingVideoIds.map((id, i) => {
+                  const u = byId.get(id);
+                  return u ? (
+                    <span key={id}>
+                      {i > 0 && ", "}
+                      <a href={videoUrl(id)} target="_blank" rel="noopener noreferrer" className="text-link underline underline-offset-4">
+                        {u.title}
+                        <span className="sr-only"> (opens YouTube in a new tab)</span>
+                      </a>
+                    </span>
+                  ) : null;
+                })}
+              </p>
+            )}
+            <div>
+              <p className="font-medium">Check this yourself</p>
+              <ul className="list-disc pl-5 text-muted">
+                {reach.checkYourself.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            </div>
+            <Link href={reach.href} className="text-link underline underline-offset-4">
+              What we know about Shorts reach
+            </Link>
+          </li>
+        )}
       </ul>
     </section>
   );

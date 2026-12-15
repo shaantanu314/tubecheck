@@ -6,6 +6,7 @@ import { impactText, type ActionItem } from "./actionItems";
 import { appealPlan, appealPlanMarkdown, appealSummary, type AppealPlan } from "./appealPlan";
 import { BUCKET_STATUS_LABEL, bucketSummary } from "./bucketSummary";
 import { POLICY_BUCKETS } from "./policy";
+import { SHORTS_REACH_NAME, shortsReach, shortsReachText } from "./shortsReach";
 import { RISK_CONFIG } from "./risk";
 import { evidenceLines } from "./evidence";
 import type { Analysis } from "./aiTypes";
@@ -195,6 +196,16 @@ export function buildReportMarkdown(args: {
     lines.push(`- **${b.status === "not-checked" ? "Check this yourself" : "Still check yourself"}:**`);
     for (const c of b.checkYourself) lines.push(`  - ${escapeInline(c)}`);
     lines.push(`- More: ${b.href}`, "");
+  }
+  const reach = shortsReach(result, uploads);
+  if (reach) {
+    lines.push(`### ${SHORTS_REACH_NAME}: ${BUCKET_STATUS_LABEL[reach.status]}`, "");
+    lines.push(`- About reach, not payment. ${shortsReachText(reach)}`);
+    const driving = links(reach.drivingVideoIds);
+    if (driving) lines.push(`- **Shorts driving it:** ${driving}`);
+    lines.push("- **Check this yourself:**");
+    for (const c of reach.checkYourself) lines.push(`  - ${c}`);
+    lines.push(`- More: ${reach.href}`, "");
   }
 
   if (args.ai) {
