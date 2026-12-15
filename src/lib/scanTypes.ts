@@ -155,7 +155,10 @@ export type SignalMetric = {
   averageStrength: number;
 };
 
-/** One channel on the dashboard. `history` is the overall score of each saved scan, oldest first. */
+/** One saved scan of a channel, reduced to what the dashboard compares. */
+export type ScorePoint = { at: string; score: number; level: Level };
+
+/** One channel on the dashboard. `history` and `points` hold each saved scan, oldest first; `openItems` counts its to do action items. */
 export type ChannelRow = {
   channelId: string;
   title: string;
@@ -164,6 +167,8 @@ export type ChannelRow = {
   lastScannedAt: string;
   scanCount: number;
   history: number[];
+  points: ScorePoint[];
+  openItems: number;
 };
 
 /** One row of a channel's scan list. */
