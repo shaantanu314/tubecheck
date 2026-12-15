@@ -50,10 +50,13 @@ scripts/guard.sh      security checks (secrets, env names, DB access from client
 - Public launches or posting anywhere (Product Hunt, Reddit, X, emails to people), new external services or accounts,
   collecting personal data beyond email, anything legal (ToS, privacy policy wording).
 - Deleting databases or collections with real data, force-pushing `main`.
-- Merging any change to a protected path: `CLAUDE.md`, `scripts/`, `.github/`.
+- Merging any change to a protected path: `CLAUDE.md`, `REVIEW.md`, `eslint.config.mjs`, `scripts/`, `.github/`.
 
 ## Style and review
 
+- **`REVIEW.md` is the review checklist**: every PR is checked against it, so check your own diff first.
+  Lint has a warnings cap in `package.json` (a ratchet): never raise it; lower it when you fix old warnings.
+- Factory PRs target `factory/next`; `main` is production and changes only through the release PR Shaantanu tests.
 - Branches `factory/<issue>-<short>`; squash-merge only; PR body starts `Closes #<issue>`.
 - The Reviewer checks: acceptance criteria truly met, tests that test behaviour, no secrets or DB/auth reachable from client
   code, every user-data query filtered by user id, input validated, new indexes in `src/lib/db.ts`, no unrelated changes,
