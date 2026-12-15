@@ -2,7 +2,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, factory/next]   # factory/next = what the next release ships
   workflow_dispatch:
 
 concurrency:
