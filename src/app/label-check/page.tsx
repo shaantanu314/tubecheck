@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { DisputeGuide } from "@/components/dispute-guide";
 import { LabelCheck } from "@/components/label-check";
+import { ProfileLabelPanel } from "@/components/profile-label-panel";
 
 export const metadata = {
   title: "AI label check — Tube Check",
@@ -24,6 +25,7 @@ export default function LabelCheckPage() {
         clips did.
       </p>
       <LabelCheck />
+      <ProfileLabelPanel />
       <DisputeGuide />
       <Link href="/" className="font-medium text-link underline underline-offset-4">
         Back to home

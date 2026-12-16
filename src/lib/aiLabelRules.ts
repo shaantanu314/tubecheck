@@ -18,6 +18,31 @@ export type DisputeGuide = {
   lastVerified: string;
 };
 
+/** Meta's account-level AI label (as opposed to the per-post label). Only Instagram and Facebook have one. */
+export type ProfileLabelNote = {
+  /** What the label is for, in plain words. */
+  text: string;
+  /** Where the creator switches it on. */
+  switchOn: string;
+  /** Where to look if they were notified. */
+  notified: string;
+  /** What is said about appealing. */
+  appeal: string;
+  /** Wording kept deliberately cautious: adding the label avoids the limit; no promise about reach afterwards. */
+  caveat: string;
+  sourceUrl: string;
+  lastVerified: string;
+};
+
+/** Something a news outlet reported that the platform hasn't published rules for. Never used in verdict logic. */
+export type ReportedItem = {
+  text: string;
+  /** Who reported it. */
+  reportedBy: string;
+  sourceUrl: string;
+  lastVerified: string;
+};
+
 export type PlatformId = "youtube" | "instagram" | "facebook" | "tiktok";
 
 /** What a platform says about one kind of audio. `text` is the plain-words rule; the source and date are shown on the verdict. */
@@ -51,12 +76,36 @@ export type AiLabelRule = {
   toggle: string;
   /** "Label wrong, or reach dropped?" guide shown on /label-check. */
   disputeSteps: DisputeGuide;
+  /** Account-level AI label, where the platform has one. */
+  profileLabel?: ProfileLabelNote;
+  /** Reported by the press, no rules published. Shown as "reported", never used in the verdict. */
+  reported?: readonly ReportedItem[];
   sourceUrl: string;
   /** ISO date the Researcher last checked this entry against the source. */
   lastVerified: string;
 };
 
 export const RULES_LAST_VERIFIED = "2026-12-04";
+/** The profile-label entries were read on the 9 Dec research run. */
+export const PROFILE_LABEL_VERIFIED = "2026-12-09";
+
+const TECHCRUNCH_META_AI = "https://techcrunch.com/2026/12/02/instagram-cracks-down-on-undisclosed-realistic-ai-generated-content/";
+
+/** TechCrunch mentions these two Instagram features without dates or rules, so they are shown as "reported". */
+const META_REPORTED: readonly ReportedItem[] = [
+  {
+    text: "Reported by TechCrunch, no rules published: Instagram will warn before posting when a file carries industry-standard AI signals.",
+    reportedBy: "TechCrunch",
+    sourceUrl: TECHCRUNCH_META_AI,
+    lastVerified: PROFILE_LABEL_VERIFIED,
+  },
+  {
+    text: "Reported by TechCrunch, no rules published: a “Captured with a camera” label.",
+    reportedBy: "TechCrunch",
+    sourceUrl: TECHCRUNCH_META_AI,
+    lastVerified: PROFILE_LABEL_VERIFIED,
+  },
+];
 /** The voice and music entries were read a day later than the rest of the table. */
 export const AUDIO_RULES_VERIFIED = "2026-12-05";
 
@@ -150,6 +199,16 @@ export const AI_LABEL_RULES: Record<PlatformId, AiLabelRule> = {
       sourceUrl: "https://creators.instagram.com/blog/ai-generated-profile-label",
       lastVerified: "2026-12-05",
     },
+    profileLabel: {
+      text: "Instagram's “AI-generated profile” label is for profiles that feature an AI-generated person rather than a human. Creators who simply use AI tools as part of their creative process don't need to add it.",
+      switchOn: "Instagram → Edit profile → toggle “AI-generated profile”",
+      notified: "Instagram notifies profiles it detects as unlabelled. Check Account Status to see any limits on your profile.",
+      appeal: "You can appeal a limit from Account Status if you think it was made in error.",
+      caveat: "Instagram says unlabelled profiles it detects “may see limits to their profile's reach”; labelled profiles see no reach change. Adding the label avoids that limit. We can't promise what happens to reach afterwards.",
+      sourceUrl: "https://creators.instagram.com/blog/ai-generated-profile-label",
+      lastVerified: PROFILE_LABEL_VERIFIED,
+    },
+    reported: META_REPORTED,
     sourceUrl: "https://techcrunch.com/2026/12/02/instagram-cracks-down-on-undisclosed-realistic-ai-generated-content/",
     lastVerified: RULES_LAST_VERIFIED,
   },
@@ -187,6 +246,16 @@ export const AI_LABEL_RULES: Record<PlatformId, AiLabelRule> = {
       sourceUrl: "https://creators.instagram.com/blog/ai-generated-profile-label",
       lastVerified: "2026-12-05",
     },
+    profileLabel: {
+      text: "Facebook has a matching “AI-generated Page” label for Pages that post AI-generated people.",
+      switchOn: "We haven't read Facebook's own steps for switching on the “AI-generated Page” label, so none are given here. Check Meta's help for Pages.",
+      notified: "We haven't read where Facebook shows a notice to Pages. Instagram's is in Account Status.",
+      appeal: "We haven't read Meta's appeal route for Pages. For Instagram profiles, appeals go through Account Status.",
+      caveat: "Adding the label avoids the recommendation limit Meta describes for unlabelled realistic AI content. We can't promise what happens to reach afterwards.",
+      sourceUrl: TECHCRUNCH_META_AI,
+      lastVerified: PROFILE_LABEL_VERIFIED,
+    },
+    reported: META_REPORTED,
     sourceUrl: "https://www.engadget.com/2333080/meta-will-start-penalizing-accounts-that-dont-label-realistic-ai-content/",
     lastVerified: RULES_LAST_VERIFIED,
   },
