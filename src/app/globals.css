@@ -163,3 +163,24 @@ body {
     transition: none;
   }
 }
+
+/* Appeal notes: print on white with no site chrome, one section per page. */
+@media print {
+  body > :not(main),
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+  .appeal-notes,
+  .appeal-notes * {
+    color: #000 !important;
+    background: transparent !important;
+    border-color: #000 !important;
+  }
+  .appeal-notes .appeal-section + .appeal-section {
+    break-before: page;
+  }
+}

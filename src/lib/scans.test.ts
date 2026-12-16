@@ -354,6 +354,26 @@ describe.skipIf(!process.env.MONGODB_URI_TEST)("mongoScanStore (database)", () =
       expect(back.note).toMatch(/^Problem came back in the scan of \d{1,2} \w{3} \d{4}\.$/);
     });
 
+    it("doneAt is set when the user ticks an item, and a re-scan or a note edit leaves it alone", async () => {
+      const user = `user-${Math.random()}`;
+      await store().save(user, input("UCdone", 61));
+      const [top] = await store().listActionItems(user, "UCdone");
+      expect(top.doneAt).toBeUndefined();
+      const ticked = await store().updateActionItem(user, top.id, { status: "done" });
+      expect(ticked?.doneAt).toBeDefined();
+      await tick();
+      await store().save(user, input("UCdone", 61)); // re-scan still reports the problem: updatedAt moves
+      const afterScan = (await store().listActionItems(user, "UCdone")).find((i) => i.id === top.id)!;
+      expect(afterScan.doneAt).toBe(ticked?.doneAt);
+      expect(afterScan.updatedAt > ticked!.updatedAt).toBe(true);
+      await tick();
+      const edited = await store().updateActionItem(user, top.id, { note: "edited later" });
+      expect(edited?.doneAt).toBe(ticked?.doneAt);
+      expect(edited!.updatedAt > ticked!.updatedAt).toBe(true);
+      const reopened = await store().updateActionItem(user, top.id, { status: "todo" });
+      expect(reopened?.doneAt).toBeUndefined();
+    });
+
     it("an item the user closes by hand is never reopened, and changing a status clears the verification", async () => {
       const user = `user-${Math.random()}`;
       await store().save(user, input("UChand", 61));
