@@ -7,6 +7,7 @@ import {
   type SaveScanInput,
   type SavedScan,
   type ScanListItem,
+  type ScorePoint,
   type SignalMetric,
 } from "./scanTypes";
 import {
@@ -317,23 +318,31 @@ export function mongoScanStore(db: Db): ScanStore {
       // Newest first so the limit only ever drops the oldest points, then back to oldest first for the sparkline.
       const points = (
         await scans
-          .find({ userId }, { projection: { channelId: 1, score: 1 } })
+          .find({ userId }, { projection: { channelId: 1, score: 1, level: 1, scannedAt: 1 } })
           .sort({ scannedAt: -1 })
           .limit(SCAN_LIMITS.maxChannels * SCAN_LIMITS.scansPerChannel)
           .toArray()
       ).reverse();
-      const history = new Map<string, number[]>();
-      for (const p of points) history.set(p.channelId, [...(history.get(p.channelId) ?? []), p.score]);
+      const byChannel = new Map<string, ScorePoint[]>();
+      for (const p of points) {
+        byChannel.set(p.channelId, [...(byChannel.get(p.channelId) ?? []), { at: iso(p.scannedAt), score: p.score, level: p.level }]);
+      }
+      const open = await items
+        .aggregate<{ _id: string; n: number }>([{ $match: { userId, status: "todo" } }, { $group: { _id: "$channelId", n: { $sum: 1 } } }])
+        .toArray();
+      const openByChannel = new Map(open.map((o) => [o._id, o.n]));
       return rows.map((c) => {
-        const h = history.get(c.channelId) ?? [c.lastScore];
+        const pts = byChannel.get(c.channelId) ?? [{ at: iso(c.lastScannedAt), score: c.lastScore, level: c.lastLevel }];
         return {
           channelId: c.channelId,
           title: c.title,
           lastScore: c.lastScore,
           lastLevel: c.lastLevel,
           lastScannedAt: iso(c.lastScannedAt),
-          scanCount: h.length,
-          history: h,
+          scanCount: pts.length,
+          history: pts.map((p) => p.score),
+          points: pts,
+          openItems: openByChannel.get(c.channelId) ?? 0,
         };
       });
     },

@@ -1,13 +1,16 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { AgencyTable } from "@/components/agency-table";
 import { ConnectYoutube } from "@/components/connect-youtube";
 import { DeleteButton } from "@/components/delete-button";
 import { RiskChip } from "@/components/risk-chip";
 import { Sparkline } from "@/components/sparkline";
+import { WeeklySummary } from "@/components/weekly-summary";
+import { worsenedThisWeek } from "@/lib/agency";
 import { getDb } from "@/lib/db";
 import { formatScanDate } from "@/lib/scanFormat";
 import { mongoScanStore } from "@/lib/scans";
-import type { ChannelRow } from "@/lib/scanTypes";
+import { SCAN_LIMITS, type ChannelRow } from "@/lib/scanTypes";
 import { requirePageUser } from "@/lib/session";
 import { getYoutubeAccount } from "@/lib/youtubeAccountServer";
 
@@ -38,34 +41,52 @@ async function Channels() {
       </div>
     );
   }
+  const atLimit = rows.length >= SCAN_LIMITS.maxChannels;
+  const limitNote = atLimit ? (
+    <p role="status" className="rounded-xl bg-surface-muted px-4 py-3 text-sm">
+      You&apos;re using all {SCAN_LIMITS.maxChannels} channels this account can keep for now. Remove one to add another.
+    </p>
+  ) : null;
+  if (rows.length >= 2) {
+    return (
+      <div className="flex flex-col gap-6">
+        {limitNote}
+        <WeeklySummary worsened={worsenedThisWeek(rows, new Date())} />
+        <AgencyTable rows={rows} />
+      </div>
+    );
+  }
   return (
-    <ul aria-label="My channels" className="flex flex-col gap-3">
-      {rows.map((c) => (
-        <li key={c.channelId} className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <Link href={`/dashboard/${encodeURIComponent(c.channelId)}`} className="min-w-0 break-words text-lg font-semibold text-link underline underline-offset-4">
-              {c.title}
-            </Link>
-            <Sparkline scores={c.history} />
-          </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
-            <RiskChip level={c.lastLevel} />
-            <span>Score {Math.round(c.lastScore)} out of 100</span>
-            <span>Last scanned {formatScanDate(c.lastScannedAt)}</span>
-            <span>
-              {c.scanCount} scan{c.scanCount === 1 ? "" : "s"}
-            </span>
-          </div>
-          <div>
-            <DeleteButton
-              url={`/api/channels/${encodeURIComponent(c.channelId)}`}
-              label="Remove channel"
-              confirmLabel="Remove channel and its scans"
-            />
-          </div>
-        </li>
-      ))}
-    </ul>
+    <>
+      {limitNote}
+      <ul aria-label="My channels" className="flex flex-col gap-3">
+        {rows.map((c) => (
+          <li key={c.channelId} className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Link href={`/dashboard/${encodeURIComponent(c.channelId)}`} className="min-w-0 break-words text-lg font-semibold text-link underline underline-offset-4">
+                {c.title}
+              </Link>
+              <Sparkline scores={c.history} />
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+              <RiskChip level={c.lastLevel} />
+              <span>Score {Math.round(c.lastScore)} out of 100</span>
+              <span>Last scanned {formatScanDate(c.lastScannedAt)}</span>
+              <span>
+                {c.scanCount} scan{c.scanCount === 1 ? "" : "s"}
+              </span>
+            </div>
+            <div>
+              <DeleteButton
+                url={`/api/channels/${encodeURIComponent(c.channelId)}`}
+                label="Remove channel"
+                confirmLabel="Remove channel and its scans"
+              />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -100,7 +121,7 @@ async function YoutubeCard({ searchParams }: Props) {
 
 export default function DashboardPage(props: Props) {
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-5 py-12 sm:py-20">
+    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-5 py-12 sm:py-20">
       <h1 className="text-3xl font-semibold tracking-tight">My channels</h1>
       <Suspense fallback={<p className="text-muted">Loading…</p>}>
         <Channels />

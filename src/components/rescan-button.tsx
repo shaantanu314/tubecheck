@@ -31,7 +31,8 @@ async function errorText(res: Response): Promise<string> {
   return typeof message === "string" && message ? message : GENERIC;
 }
 
-export function RescanButton({ channelId }: { channelId: string }) {
+/** `compact` is the one-line form for a table row: it refreshes the page in place instead of opening the channel. */
+export function RescanButton({ channelId, compact = false, name }: { channelId: string; compact?: boolean; name?: string }) {
   const router = useRouter();
   const [status, setStatus] = useState<Status>({ state: "idle" });
   const running = useRef(false);
@@ -62,13 +63,34 @@ export function RescanButton({ channelId }: { channelId: string }) {
         return;
       }
       setStatus({ state: "idle" });
-      router.push(`/dashboard/${encodeURIComponent(channelId)}`);
+      if (!compact) router.push(`/dashboard/${encodeURIComponent(channelId)}`);
       router.refresh();
     } catch {
       setStatus({ state: "error", message: "We couldn't reach Tube Check. Check your connection and try again." });
     } finally {
       running.current = false;
     }
+  }
+
+  if (compact) {
+    return (
+      <div className="flex flex-col items-start gap-1">
+        <button
+          type="button"
+          onClick={() => void rescan()}
+          disabled={status.state === "working"}
+          aria-label={`Re-scan ${name ?? channelId}`}
+          className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60"
+        >
+          {status.state === "working" ? "Re-scanning…" : "Re-scan"}
+        </button>
+        {status.state === "error" ? (
+          <p role="alert" className="max-w-56 break-words text-xs text-risk-high">
+            {status.message}
+          </p>
+        ) : null}
+      </div>
+    );
   }
 
   return (

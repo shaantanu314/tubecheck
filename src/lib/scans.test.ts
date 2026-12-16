@@ -151,6 +151,7 @@ describe.skipIf(!process.env.MONGODB_URI_TEST)("mongoScanStore (database)", () =
     }
     const [row] = await store().listChannels(user);
     expect(row.history).toEqual([61, 48, 30]);
+    expect(row.points.map((p) => p.score)).toEqual([61, 48, 30]);
     expect(row.lastScore).toBe(30);
     expect(row.scanCount).toBe(3);
     expect((await store().listScans(user, "UChist")).map((s) => s.score)).toEqual([30, 48, 61]);
@@ -218,6 +219,34 @@ describe.skipIf(!process.env.MONGODB_URI_TEST)("mongoScanStore (database)", () =
     await expect(store().save(user, input("UCoverflow", 10))).rejects.toBeInstanceOf(ChannelLimitError);
     await expect(store().save(user, input("UCch0", 20))).resolves.toBeDefined();
   }, 120_000);
+
+  describe("all-channels aggregation", () => {
+    it("counts each channel's to do items for that user only, and a deleted channel drops out", async () => {
+      await createIndexes(getDb());
+      const a = `user-${Math.random()}`;
+      const b = `user-${Math.random()}`;
+      await store().save(a, input("UCagA", 61));
+      await store().save(a, input("UCagB", 40));
+      await store().save(b, input("UCagA", 61));
+      const items = await store().listActionItems(a, "UCagA");
+      await store().updateActionItem(a, items[0].id, { status: "done" });
+      const rows = await store().listChannels(a);
+      const rowA = rows.find((r) => r.channelId === "UCagA");
+      expect(rowA?.openItems).toBe(items.length - 1);
+      expect(rows.find((r) => r.channelId === "UCagB")?.openItems).toBe((await store().listActionItems(a, "UCagB")).length);
+      expect((await store().listChannels(b))[0].openItems).toBe(items.length);
+      await store().removeChannel(a, "UCagA");
+      expect((await store().listChannels(a)).map((r) => r.channelId)).toEqual(["UCagB"]);
+    });
+
+    it("gives a channel with one scan a single point", async () => {
+      const user = `user-${Math.random()}`;
+      await store().save(user, input("UCagOne", 33));
+      const [row] = await store().listChannels(user);
+      expect(row.points).toHaveLength(1);
+      expect(row.points[0]).toMatchObject({ score: 33, level: "medium" });
+    });
+  });
 
   describe("action items", () => {
     it("derives items when a scan is saved and doesn't duplicate them when it is saved again", async () => {
