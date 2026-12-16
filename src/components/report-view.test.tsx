@@ -36,6 +36,19 @@ describe("ReportView", () => {
     expect(links.map((a) => a.getAttribute("href"))).toContain("/policy#reused-h");
   });
 
+  it("adds a Shorts reach row only when at least half of the uploads are Shorts", () => {
+    const { unmount } = render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} />);
+    expect(screen.queryByText("Shorts reach (recommendations)")).not.toBeInTheDocument();
+    unmount();
+    const shorts = uploads.map((u) => ({ ...u, isShort: true }));
+    render(<ReportView channelTitle="My Channel" uploads={shorts} result={result} />);
+    const section = within(screen.getByRole("region", { name: "Against YouTube's rules" }));
+    expect(section.getByText("Shorts reach (recommendations)")).toBeInTheDocument();
+    expect(section.getByText(/About reach, not payment/)).toBeInTheDocument();
+    expect(section.getByText("Did you add your own voice or commentary?")).toBeInTheDocument();
+    expect(section.getByRole("link", { name: "What we know about Shorts reach" })).toHaveAttribute("href", "/policy#shorts-reach-h");
+  });
+
   it("renders the summary card, reviewer set, ranked list and disclaimer", () => {
     render(<ReportView channelTitle="My Channel" uploads={uploads} result={result} />);
     expect(screen.getByRole("heading", { name: "Report for My Channel" })).toBeInTheDocument();
