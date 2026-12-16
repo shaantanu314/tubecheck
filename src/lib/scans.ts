@@ -75,6 +75,8 @@ type ItemDoc = {
   note: string;
   /** Date of the scan that showed the problem gone, when Tube Check marked the item done itself. */
   verifiedAt?: Date;
+  /** When the user ticked the item as done (not touched by re-scans or note edits). */
+  doneAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -130,6 +132,7 @@ function toItem(d: ItemDoc): ActionItem {
     status: d.status,
     note: d.note,
     ...(d.verifiedAt ? { verifiedAt: iso(d.verifiedAt) } : {}),
+    ...(d.doneAt ? { doneAt: iso(d.doneAt) } : {}),
     createdAt: iso(d.createdAt),
     updatedAt: iso(d.updatedAt),
   };
@@ -402,11 +405,17 @@ export function mongoScanStore(db: Db): ScanStore {
 
     async updateActionItem(userId, itemId, patch) {
       if (!scanIdSchema.safeParse(itemId).success) return null;
-      const set: Partial<ItemDoc> = { updatedAt: new Date() };
+      const now = new Date();
+      const set: Partial<ItemDoc> = { updatedAt: now };
       if (patch.status !== undefined) set.status = patch.status;
+      // doneAt is the tick time: only a status change to done sets it, and any other status clears it.
+      if (patch.status === "done") set.doneAt = now;
       if (patch.note !== undefined) set.note = patch.note.trim();
       // A status the user sets is theirs: it no longer counts as "verified by a scan".
-      const update = patch.status !== undefined ? { $set: set, $unset: { verifiedAt: "" as const } } : { $set: set };
+      const unset: Record<string, ""> = {};
+      if (patch.status !== undefined) unset.verifiedAt = "";
+      if (patch.status !== undefined && patch.status !== "done") unset.doneAt = "";
+      const update = Object.keys(unset).length ? { $set: set, $unset: unset } : { $set: set };
       const updated = await items.findOneAndUpdate({ _id: new ObjectId(itemId), userId }, update, { returnDocument: "after" });
       return updated ? toItem(updated) : null;
     },

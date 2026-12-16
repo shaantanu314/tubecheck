@@ -58,21 +58,27 @@ export function buildAppealNotes(args: { channelTitle: string; scans: readonly N
   const rescanned = latest.id !== first.id;
   const latestDate = formatScanDate(latest.scannedAt);
 
-  const done = items.filter((i) => i.status === "done").sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.key.localeCompare(b.key));
+  // Order by the day the creator ticked it (doneAt, or the scan date for items TubeCheck verified); undated ticks go last.
+  const tickedAt = (i: ActionItem) => i.verifiedAt ?? i.doneAt ?? "";
+  const done = items
+    .filter((i) => i.status === "done")
+    .sort((a, b) => (tickedAt(a) || "\uffff").localeCompare(tickedAt(b) || "\uffff") || a.key.localeCompare(b.key));
   const ticked: NotesItem[] = [];
   const verified: NotesItem[] = [];
   const notVerified: NotesItem[] = [];
   for (const item of done) {
-    const when = formatScanDate(item.updatedAt);
-    const base = { title: item.title, ticked: item.verifiedAt ? formatScanDate(item.verifiedAt) : when };
-    ticked.push({ ...base, detail: item.verifiedAt ? `Marked done by TubeCheck after the scan of ${base.ticked}.` : `Ticked as done on ${when}.` });
+    const when = item.doneAt ? formatScanDate(item.doneAt) : null;
+    const base = { title: item.title, ticked: item.verifiedAt ? formatScanDate(item.verifiedAt) : (when ?? "date not recorded") };
+    ticked.push({ ...base, detail: item.verifiedAt ? `Marked done by TubeCheck after the scan of ${base.ticked}.` : when ? `Ticked as done on ${when}.` : "Ticked as done (date not recorded)." });
     if (item.verifiedAt) {
       verified.push({ ...base, detail: `TubeCheck did not find this problem in the scan of ${base.ticked}.` });
       continue;
     }
     if (!rescanned) {
       notVerified.push({ ...base, detail: "TubeCheck has not re-scanned the channel since the first scan." });
-    } else if (item.updatedAt > latest.scannedAt) {
+    } else if (!item.doneAt) {
+      notVerified.push({ ...base, detail: `The tick date was not recorded, so TubeCheck cannot say whether it came before the scan of ${latestDate}.` });
+    } else if (item.doneAt > latest.scannedAt) {
       notVerified.push({ ...base, detail: `Ticked after the latest scan (${latestDate}); TubeCheck has not re-scanned since.` });
     } else {
       const state = problemState(item, latest.result);

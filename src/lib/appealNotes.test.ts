@@ -33,6 +33,7 @@ function item(over: Partial<ActionItem>): ActionItem {
     status: "done",
     note: "",
     createdAt: "2026-11-28T10:00:00Z",
+    doneAt: "2026-12-01T10:00:00Z",
     updatedAt: "2026-12-01T10:00:00Z",
     ...over,
   };
@@ -59,9 +60,9 @@ describe("buildAppealNotes", () => {
     const later = scan("b", "2026-12-06T10:00:00Z", 44, fixed());
     const items = [
       item({ id: "1" }),
-      item({ id: "2", key: "plan:descriptionBoilerplate", signal: "descriptionBoilerplate", signals: ["descriptionBoilerplate"], title: "Rewrite descriptions", updatedAt: "2026-12-02T10:00:00Z" }),
-      item({ id: "3", key: "video:vid00000001", title: "Fix one video", verifiedAt: "2026-12-06T10:00:00Z", updatedAt: "2026-12-06T10:00:01Z" }),
-      item({ id: "4", key: "plan:titleTemplate", title: "Ticked late", updatedAt: "2026-12-07T10:00:00Z" }),
+      item({ id: "2", key: "plan:descriptionBoilerplate", signal: "descriptionBoilerplate", signals: ["descriptionBoilerplate"], title: "Rewrite descriptions", doneAt: "2026-12-02T10:00:00Z", updatedAt: "2026-12-02T10:00:00Z" }),
+      item({ id: "3", key: "video:vid00000001", title: "Fix one video", verifiedAt: "2026-12-06T10:00:00Z", doneAt: undefined, updatedAt: "2026-12-06T10:00:01Z" }),
+      item({ id: "4", key: "plan:titleTemplate", title: "Ticked late", doneAt: "2026-12-07T10:00:00Z", updatedAt: "2026-12-07T10:00:00Z" }),
       item({ id: "5", status: "todo", title: "Not ticked" }),
       item({ id: "6", status: "wont_fix", title: "Skipped" }),
     ];
@@ -81,6 +82,28 @@ describe("buildAppealNotes", () => {
     const n = buildAppealNotes({ channelTitle: "T", scans: [first, scan("b", "2026-12-06T10:00:00Z", 70)], items: [item({})] })!;
     expect(n.verified).toEqual([]);
     expect(n.notVerified[0].detail).toBe("TubeCheck still found this problem in the scan of 6 Dec 2026.");
+  });
+
+  it("dates the tick from doneAt, not updatedAt, which a re-scan or note edit moves", () => {
+    const later = scan("b", "2026-12-06T10:00:00Z", 70);
+    // ticked 1 Dec; the 6 Dec re-scan (and a note edit on 8 Dec) bumped updatedAt past the latest scan
+    const n = buildAppealNotes({ channelTitle: "T", scans: [first, later], items: [item({ updatedAt: "2026-12-08T10:00:00Z" })] })!;
+    expect(n.ticked).toEqual([{ title: "Rewrite the shared title template", ticked: "1 Dec 2026", detail: "Ticked as done on 1 Dec 2026." }]);
+    expect(n.notVerified[0].detail).toBe("TubeCheck still found this problem in the scan of 6 Dec 2026.");
+    expect(n.notVerified[0].detail).not.toMatch(/Ticked after/);
+  });
+
+  it("orders ticks by doneAt and says when the date was not recorded", () => {
+    const later = scan("b", "2026-12-06T10:00:00Z", 44, fixed());
+    const items = [
+      item({ id: "1", title: "No date", doneAt: undefined, updatedAt: "2026-11-29T10:00:00Z" }),
+      item({ id: "2", key: "plan:descriptionBoilerplate", title: "Second", doneAt: "2026-12-03T10:00:00Z", updatedAt: "2026-11-30T10:00:00Z" }),
+      item({ id: "3", key: "video:vid00000001", title: "First", doneAt: "2026-12-01T10:00:00Z", updatedAt: "2026-12-09T10:00:00Z" }),
+    ];
+    const n = buildAppealNotes({ channelTitle: "T", scans: [first, later], items })!;
+    expect(n.ticked.map((t) => t.title)).toEqual(["First", "Second", "No date"]);
+    expect(n.ticked[2]).toEqual({ title: "No date", ticked: "date not recorded", detail: "Ticked as done (date not recorded)." });
+    expect(n.notVerified.find((t) => t.title === "No date")?.detail).toMatch(/tick date was not recorded/);
   });
 
   it("states facts only", () => {
