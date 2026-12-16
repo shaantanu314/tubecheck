@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextVideoCheck } from "./next-video-check";
 import type { DraftScan } from "@/lib/draft";
@@ -80,5 +80,50 @@ describe("NextVideoCheck", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check draft" }));
     fireEvent.click(screen.getByRole("button", { name: "Copy as Markdown" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("# Draft check")));
+  });
+
+  describe("borrowed footage questions", () => {
+    const fill = () => fireEvent.change(screen.getByLabelText("Draft title"), { target: { value: "A fresh idea about gardens" } });
+
+    it("shows no questions and no borrowed result while the switch is off", () => {
+      render(<NextVideoCheck scan={scan} />);
+      expect(screen.queryByLabelText(/What share of the video is borrowed/)).toBeNull();
+      fill();
+      fireEvent.click(screen.getByRole("button", { name: "Check draft" }));
+      expect(screen.queryByRole("region", { name: "Borrowed footage result" })).toBeNull();
+    });
+
+    it("asks four questions with YouTube's examples and shows the outcome, reasons and /policy link", () => {
+      render(<NextVideoCheck scan={scan} />);
+      fireEvent.click(screen.getByLabelText(/Does this use someone else/));
+      fireEvent.change(screen.getByLabelText(/What share of the video is borrowed/), { target: { value: "half" } });
+      fireEvent.click(screen.getByLabelText(/own voice or on-screen commentary/));
+      fireEvent.click(screen.getByLabelText(/more than a trim, crop, filter or speed/));
+      expect(screen.getByText(/voice-over that only describes what is on screen/)).toBeInTheDocument();
+      expect(screen.getByText(/minor technical edits/)).toBeInTheDocument();
+      expect(screen.getByText(/template-based bulk changes/)).toBeInTheDocument();
+      fill();
+      fireEvent.click(screen.getByRole("button", { name: "Check draft" }));
+      const r = screen.getByRole("region", { name: "Borrowed footage result" });
+      expect(r).toHaveTextContent("Looks like reused content");
+      expect(r).toHaveTextContent(/not a prediction/);
+      expect(within(r).getAllByRole("listitem")).toHaveLength(4);
+      expect(within(r).getByRole("link")).toHaveAttribute("href", "/policy");
+    });
+
+    it("includes the answers in the copied Markdown and makes no network request", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const fetchSpy = vi.fn();
+      vi.stubGlobal("fetch", fetchSpy);
+      render(<NextVideoCheck scan={scan} />);
+      fireEvent.click(screen.getByLabelText(/Does this use someone else/));
+      fireEvent.change(screen.getByLabelText(/What share of the video is borrowed/), { target: { value: "most" } });
+      fill();
+      fireEvent.click(screen.getByRole("button", { name: "Check draft" }));
+      fireEvent.click(screen.getByRole("button", { name: "Copy as Markdown" }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("Share of borrowed footage: most of it")));
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
   });
 });
