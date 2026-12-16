@@ -81,6 +81,11 @@ async function History({ params, searchParams }: Props) {
     <>
       <h1 className="min-w-0 break-words text-3xl font-semibold tracking-tight">{selected.channelTitle}</h1>
       <RescanButton channelId={channelId} />
+      <p>
+        <Link href={`/dashboard/${encodeURIComponent(channelId)}/appeal-notes`} className="font-medium text-link underline underline-offset-4">
+          Appeal notes: what you changed since the scan (printable)
+        </Link>
+      </p>
       {diff ? <WhatChanged diff={diff} checkHref={`/check?channel=${encodeURIComponent(channelId)}`} /> : null}
       {health ? <ChannelHealthPanel health={health} channelId={channelId} /> : null}
       <section aria-labelledby="scans-h" className="flex flex-col gap-3">
