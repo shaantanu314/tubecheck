@@ -117,3 +117,20 @@ describe("<YppStanding /> copy as Markdown", () => {
     expect(await screen.findByText(/Couldn't copy/)).toBeInTheDocument();
   });
 });
+
+describe("<YppStanding /> countdown", () => {
+  it("shows the Before 1 Feb 2027 checklist with a day counter and the official link", () => {
+    render(<YppStanding />);
+    expect(screen.getByRole("heading", { name: "Before 1 Feb 2027" })).toBeInTheDocument();
+    expect(screen.getByText("56 days left")).toBeInTheDocument();
+    expect(screen.getByText(/Accept the updated YPP terms in YouTube Studio by 31 Jan 2027 \(55 days left\)/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /accept the updated YPP terms/ })).toHaveAttribute("href", "https://support.google.com/youtube/answer/12843009");
+  });
+
+  it("is hidden from 1 Feb 2027", () => {
+    vi.setSystemTime(new Date("2027-02-01T12:00:00Z"));
+    render(<YppStanding />);
+    expect(screen.queryByRole("heading", { name: /^Before 1 Feb 2027/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/days? left/)).not.toBeInTheDocument();
+  });
+});
