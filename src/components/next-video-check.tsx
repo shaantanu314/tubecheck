@@ -2,6 +2,17 @@
 
 import { useId, useState } from "react";
 import { parseCaptionFile, validateCaptionFile } from "@/lib/captions";
+import {
+  assessBorrowed,
+  BORROWED_DISCLAIMER,
+  BORROWED_NOT_ENOUGH,
+  BORROWED_SHARE_OPTIONS,
+  borrowedToMarkdown,
+  DEFAULT_BORROWED_ANSWERS,
+  type BorrowedAnswers,
+  type BorrowedResult,
+  type BorrowedShare,
+} from "@/lib/borrowedCheck";
 import { draftToMarkdown, projectDraft, type Closest, type DraftProjection, type DraftScan } from "@/lib/draft";
 
 /**
@@ -46,6 +57,9 @@ export function NextVideoCheck({ scan }: { scan: DraftScan }) {
   const [fileError, setFileError] = useState("");
   const [result, setResult] = useState<DraftProjection | null>(null);
   const [copied, setCopied] = useState(false);
+  const [borrowedOn, setBorrowedOn] = useState(false);
+  const [answers, setAnswers] = useState<BorrowedAnswers>(DEFAULT_BORROWED_ANSWERS);
+  const [borrowed, setBorrowed] = useState<{ answers: BorrowedAnswers; result: BorrowedResult } | null>(null);
   const id = useId();
 
   const empty = title.trim() === "" && description.trim() === "" && script.trim() === "";
@@ -68,12 +82,14 @@ export function NextVideoCheck({ scan }: { scan: DraftScan }) {
   function check() {
     setCopied(false);
     setResult(projectDraft(scan, { title, description, script }));
+    setBorrowed(borrowedOn ? { answers, result: assessBorrowed(answers) } : null);
   }
 
   async function copy() {
     if (!result) return;
     try {
-      await navigator.clipboard.writeText(draftToMarkdown(result));
+      const md = draftToMarkdown(result);
+      await navigator.clipboard.writeText(borrowed ? `${md}\n\n${borrowedToMarkdown(borrowed.answers, borrowed.result)}` : md);
       setCopied(true);
     } catch {
       setCopied(false);
@@ -151,6 +167,62 @@ export function NextVideoCheck({ scan }: { scan: DraftScan }) {
         </div>
       </div>
 
+      <fieldset className="flex flex-col gap-3 rounded-xl border border-border p-4">
+        <legend className="px-1 font-medium">Borrowed footage or audio</legend>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={borrowedOn} onChange={(e) => setBorrowedOn(e.target.checked)} />
+          Does this use someone else&rsquo;s footage or audio?
+        </label>
+        {borrowedOn && (
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-muted">
+              YouTube&rsquo;s own examples of what is not enough are shown beside each answer. Answers stay in your browser.
+            </p>
+            <div className="flex flex-col gap-1">
+              <label htmlFor={`${id}-share`} className="text-sm font-medium">
+                What share of the video is borrowed footage?
+              </label>
+              <select
+                id={`${id}-share`}
+                value={answers.share}
+                onChange={(e) => setAnswers({ ...answers, share: e.target.value as BorrowedShare })}
+                className={field}
+              >
+                {BORROWED_SHARE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={answers.ownCommentary}
+                onChange={(e) => setAnswers({ ...answers, ownCommentary: e.target.checked })}
+              />
+              I add my own voice or on-screen commentary. <span className="text-muted">Not enough: {BORROWED_NOT_ENOUGH[0].toLowerCase()}.</span>
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={answers.changeBeyondBasic}
+                onChange={(e) => setAnswers({ ...answers, changeBeyondBasic: e.target.checked })}
+              />
+              I change more than a trim, crop, filter or speed. <span className="text-muted">Not enough: {BORROWED_NOT_ENOUGH[1].toLowerCase()}.</span>
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={answers.sameRecipe}
+                onChange={(e) => setAnswers({ ...answers, sameRecipe: e.target.checked })}
+              />
+              I use the same edit recipe on every upload. <span className="text-muted">Not enough: {BORROWED_NOT_ENOUGH[2].toLowerCase()}.</span>
+            </label>
+          </div>
+        )}
+      </fieldset>
+
       <div>
         <button
           type="button"
@@ -211,6 +283,21 @@ export function NextVideoCheck({ scan }: { scan: DraftScan }) {
                 <li key={n}>{n}</li>
               ))}
             </ul>
+          )}
+          {borrowed && (
+            <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface px-4 py-3" role="region" aria-label="Borrowed footage result">
+              <h3 className="font-semibold">
+                Borrowed footage or audio: <span>{borrowed.result.label}</span>
+              </h3>
+              <ul className="list-disc pl-5 text-sm">
+                {borrowed.result.reasons.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+              <p className="text-sm text-muted">
+                {BORROWED_DISCLAIMER} See <a href="/policy" className="underline">what YouTube says</a>.
+              </p>
+            </div>
           )}
           <div>
             <button
