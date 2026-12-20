@@ -11,6 +11,11 @@ export const YPP_RULES = {
   lastVerified: "2026-12-04",
   /** First day the higher thresholds apply to new applicants (UTC). Existing partners are unaffected. */
   changeDate: "2027-02-01",
+  /** Last day to accept the updated YPP terms in YouTube Studio (UTC); after it, earning from the affected features stops. */
+  termsDeadline: "2027-01-31",
+  /** Where YouTube says so: the "To continue fully monetizing your content ... by January 31, 2027" notice. Checked on `termsVerified`. */
+  termsSource: { label: "YouTube Help: accept the updated YPP terms", url: "https://support.google.com/youtube/answer/12843009" },
+  termsVerified: "2026-12-16",
   sources: [
     { label: "YouTube Help: YPP eligibility", url: "https://support.google.com/youtube/answer/12843009" },
     { label: "Reused content rejections: 21 / 30 / 90-day windows", url: "https://air.io/en/youtube-hacks/reused-content-monetization-rejected" },
@@ -121,6 +126,41 @@ export function newThresholdsPending(date: Date): boolean {
 /** Whole days from `date` until the higher thresholds start; `null` once they do. */
 export function daysUntilChange(date: Date): number | null {
   return newThresholdsPending(date) ? Math.round((changeTime - startOfDay(date)) / DAY_MS) : null;
+}
+
+/** Whole days from `now` until the "YYYY-MM-DD" `date` (UTC); 0 on that day and after it, never negative. NaN-safe: invalid input gives 0. */
+export function daysUntil(date: string, now: Date): number {
+  const target = parseIsoDate(date);
+  if (target === null || !Number.isFinite(now.getTime())) return 0;
+  return Math.max(0, Math.round((target - startOfDay(now)) / DAY_MS));
+}
+
+export type CountdownItem = { text: string; link?: { label: string; url: string } };
+export type Countdown = { title: string; daysLeft: number; daysLabel: string; items: CountdownItem[] };
+
+const plural = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
+
+/** The "Before 1 Feb 2027" checklist; `null` from `changeDate` on, so nothing shows after the change. */
+export function countdownChecklist(now: Date): Countdown | null {
+  if (!newThresholdsPending(now)) return null;
+  const change = formatDay(YPP_RULES.changeDate);
+  const deadline = formatDay(YPP_RULES.termsDeadline);
+  const termsLeft = daysUntil(YPP_RULES.termsDeadline, now);
+  const daysLeft = daysUntil(YPP_RULES.changeDate, now);
+  const termsWhen = termsLeft === 0 ? "today is the last day" : `${plural(termsLeft)} left`;
+  return {
+    title: `Before ${change}`,
+    daysLeft,
+    daysLabel: `${plural(daysLeft)} left`,
+    items: [
+      {
+        text: `Accept the updated YPP terms in YouTube Studio by ${deadline} (${termsWhen}). After that you stop earning from the affected monetization features until you accept.`,
+        link: YPP_RULES.termsSource,
+      },
+      { text: `If you are close to today's bar (${YPP_RULES.today.watchHours.toLocaleString("en-US")} watch hours or ${(YPP_RULES.today.shortsViews / 1_000_000).toLocaleString("en-US")}M Shorts views), apply before ${change}.` },
+      { text: "Check your channel for reused and inauthentic content before you apply." },
+    ],
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  countdownChecklist,
+  daysUntil,
   daysUntilChange,
   formatDay,
   gapLines,
@@ -30,6 +32,53 @@ describe("the 1 Feb 2027 change", () => {
     expect(daysUntilChange(day("2027-01-31"))).toBe(1);
     expect(daysUntilChange(day("2026-12-07"))).toBe(56);
     expect(daysUntilChange(day("2027-02-01"))).toBeNull();
+  });
+});
+
+describe("daysUntil", () => {
+  it("counts whole UTC days and clamps at 0", () => {
+    expect(daysUntil("2027-02-01", day("2026-12-16"))).toBe(47);
+    expect(daysUntil("2027-01-31", day("2027-01-30"))).toBe(1);
+    expect(daysUntil("2027-01-31", day("2027-01-31"))).toBe(0);
+    expect(daysUntil("2027-01-31", day("2027-02-01"))).toBe(0);
+    expect(daysUntil("2027-01-31", day("2030-01-01"))).toBe(0);
+  });
+
+  it("gives 0 for an invalid date", () => {
+    expect(daysUntil("nope", day("2026-12-16"))).toBe(0);
+    expect(daysUntil("2027-01-31", new Date("invalid"))).toBe(0);
+  });
+});
+
+describe("countdownChecklist", () => {
+  it("records a verified terms deadline with its source", () => {
+    expect(YPP_RULES.termsDeadline).toBe("2027-01-31");
+    expect(YPP_RULES.termsSource.url).toMatch(/^https:\/\/support\.google\.com\/youtube\//);
+    expect(parseIsoDate(YPP_RULES.termsVerified)).not.toBeNull();
+  });
+
+  it("lists the terms, apply-before and review steps with a day counter", () => {
+    const c = countdownChecklist(day("2026-12-16"));
+    expect(c?.title).toBe("Before 1 Feb 2027");
+    expect(c?.daysLeft).toBe(47);
+    expect(c?.daysLabel).toBe("47 days left");
+    expect(c?.items[0].text).toContain("31 Jan 2027");
+    expect(c?.items[0].text).toContain("46 days left");
+    expect(c?.items[0].link?.url).toBe(YPP_RULES.termsSource.url);
+    expect(c?.items[1].text).toContain("apply before 1 Feb 2027");
+  });
+
+  it("on 31 Jan: terms due today, one day to the change", () => {
+    const c = countdownChecklist(day("2027-01-31"));
+    expect(c?.daysLabel).toBe("1 day left");
+    expect(c?.items[0].text).toContain("today is the last day");
+  });
+
+  it("is hidden from 1 Feb 2027 and for an invalid date", () => {
+    expect(countdownChecklist(new Date("2027-01-31T23:59:59Z"))).not.toBeNull();
+    expect(countdownChecklist(new Date("2027-02-01T00:00:00Z"))).toBeNull();
+    expect(countdownChecklist(day("2028-01-01"))).toBeNull();
+    expect(countdownChecklist(new Date("invalid"))).toBeNull();
   });
 });
 

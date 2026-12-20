@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { EmailDecoder, type DecodedEmail } from "@/components/email-decoder";
 import { useToday } from "@/lib/useToday";
 import {
+  countdownChecklist,
   formatDay,
   gapLines,
   newThresholdsPending,
@@ -82,6 +83,7 @@ export function YppStanding({ studioWatchHours }: { /** Total watch hours from t
   if (!date) return null; // the date is read in the browser; nothing is rendered from the build date
 
   const pending = newThresholdsPending(date);
+  const countdown = countdownChecklist(date);
   const gaps = gapLines(inputs, date);
   const g = thresholdGap(inputs, date);
   const dates = rejection ? rejectionDates(rejection, date) : null;
@@ -110,6 +112,31 @@ export function YppStanding({ studioWatchHours }: { /** Total watch hours from t
             : `New applicants need ${f.subscribers.toLocaleString("en-US")} subscribers and ${f.watchHours.toLocaleString("en-US")} watch hours or ${(f.shortsViews / 1_000_000).toLocaleString("en-US")}M Shorts views.`}
         </p>
       </div>
+
+      {countdown ? (
+        <div className="flex flex-col gap-2 rounded-xl border border-border p-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h4 className="text-sm font-semibold">{countdown.title}</h4>
+            <p className="text-sm font-medium">{countdown.daysLabel}</p>
+          </div>
+          <ul className="list-disc pl-5 text-sm">
+            {countdown.items.map((i) => (
+              <li key={i.text}>
+                {i.text}
+                {i.link ? (
+                  <>
+                    {" "}
+                    <a href={i.link.url} target="_blank" rel="noopener noreferrer" className="text-link underline underline-offset-4">
+                      {i.link.label}
+                      <span className="sr-only"> (opens in a new tab)</span>
+                    </a>
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <div className="grid gap-3 sm:grid-cols-3">
         <NumberField label="Subscribers" value={subs} onChange={setSubs} />
