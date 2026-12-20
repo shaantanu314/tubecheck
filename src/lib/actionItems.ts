@@ -47,6 +47,8 @@ export type ActionItem = Omit<DerivedItem, "signals"> & {
    * date of that scan. Cleared as soon as the user changes the status, so it only ever describes an automatic check.
    */
   verifiedAt?: string;
+  /** When the user ticked the item as done. Set only by that action; re-scans and note edits leave it alone. Missing on items ticked before this field existed. */
+  doneAt?: string;
   createdAt: string;
   updatedAt: string;
 };
