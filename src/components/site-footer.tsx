@@ -27,9 +27,12 @@ export function SiteFooter({ year }: { year: number }) {
         <div className="flex flex-col gap-3 text-sm">
           <h2 className="font-semibold">Good to know</h2>
           <p className="text-muted">
-            <strong className="font-medium text-accent-text">Privacy:</strong>{" "}
+            <Link href="/privacy" className="font-medium text-accent-text hover:underline">Privacy</Link>
+            :{" "}
             caption files and Studio exports are read in your browser. Caption text
-            is sent only if you click the optional AI analysis.
+            is sent only if you click the optional AI analysis. See the{" "}
+            <Link href="/privacy" className="text-accent-text hover:underline">privacy page</Link>{" "}
+            for details.
           </p>
           <p className="text-muted">
             Not affiliated with YouTube. A risk estimate, not YouTube&apos;s
