@@ -46,9 +46,18 @@ describe("token crypto boundary", () => {
       .find((line) => line.includes("grep -qE") && line.includes("tokenCrypto"));
     expect(rule).toBeDefined();
 
-    const match = rule!.match(/grep -qE "(.*)" "\$f"/);
+    const match = rule!.match(/grep -qE (['"])(.*?)\1 "\$f"/);
     expect(match).not.toBeNull();
-    const pattern = new RegExp(match![1], "m");
+    const pattern = new RegExp(match![2], "m");
+
+    const envRule = guard
+      .split("\n")
+      .find((line) => line.includes("grep -qE") && line.includes("BETTER_AUTH_SECRET"));
+    expect(envRule).toBeDefined();
+    const envMatch = envRule!.match(/grep -qE (['"])(.*?)\1 "\$f"/);
+    expect(envMatch).not.toBeNull();
+    const envPattern = new RegExp(envMatch![2], "m");
+    expect(envPattern.test("const s = process.env.BETTER_AUTH_SECRET;")).toBe(true);
 
     for (const specifier of [
       "mongodb",
@@ -57,6 +66,8 @@ describe("token crypto boundary", () => {
       "@/lib/tokenCrypto",
       "@/lib/youtubeAccount",
       "@/lib/youtubeAccountServer",
+      "../lib/db",
+      "../lib/auth",
     ]) {
       expect(
         pattern.test(`import { thing } from "${specifier}";`),
@@ -77,7 +88,13 @@ describe("token crypto boundary", () => {
         `guard pattern should reject dynamic client import of ${specifier}`,
       ).toBe(true);
     }
-    for (const specifier of ["../lib/tokenCrypto", "../lib/youtubeAccount", "../lib/youtubeAccountServer"]) {
+    for (const specifier of [
+      "../lib/db",
+      "../lib/auth",
+      "../lib/tokenCrypto",
+      "../lib/youtubeAccount",
+      "../lib/youtubeAccountServer",
+    ]) {
       expect(
         pattern.test(`import x from "${specifier}";`),
         `guard pattern should reject relative client import of ${specifier}`,
