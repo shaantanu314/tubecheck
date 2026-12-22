@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { QuotaExhaustedError } from "./quota";
+import { memoryQuotaStore } from "@/test/quota";
+import { createQuotaLedger, QuotaExhaustedError } from "./quota";
 import { UnauthorizedError } from "./session";
-import { YtConnectError, type YoutubeAccount } from "./youtubeAccount";
+import { createYoutubeAccount, YtConnectError, type Connection, type GoogleTokens, type YoutubeAccount } from "./youtubeAccount";
 import { handleConnectionRequest } from "./youtubeConnectHandler";
+import { YT_SCOPES } from "./youtubeScopes";
 
 const conn = { channels: [{ channelId: "UCabcdefghijklmnopqrstuv", title: "Chan" }], connectedAt: "2026-12-05T00:00:00.000Z" };
 const user = { id: "u1", email: "a@b.co", name: "A", image: null };
@@ -97,5 +99,121 @@ describe("/api/youtube/connection", () => {
     const res = await handleConnectionRequest(req("GET"), d);
     expect(res.status).toBe(500);
     expect(JSON.stringify(await res.json())).not.toContain("exploded");
+  });
+});
+
+describe("YouTube connection handler token exposure", () => {
+  it("responses contain no token values during connect, refresh and disconnect, and nothing is logged", async () => {
+    const NOW = Date.parse("2026-12-05T20:00:00Z");
+    const FULL_SCOPE = `openid,${YT_SCOPES.join(",")}`;
+    const ROW = "1".repeat(24);
+    const UC = "UCabcdefghijklmnopqrstuv";
+    const TOKEN_URL = "https://oauth2.googleapis.com/token";
+    const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+    let row: GoogleTokens = {
+      rowId: ROW,
+      accessToken: "handler-access-SECRET",
+      refreshToken: "handler-refresh-SECRET",
+      accessTokenExpiresAt: new Date(NOW + 3_600_000),
+      scope: FULL_SCOPE,
+      updatedAt: new Date(NOW),
+    };
+    const tokens = {
+      async get() {
+        return { ...row };
+      },
+      async allWithYoutube() {
+        return [{ ...row }];
+      },
+      async allWithYoutubeReadable() {
+        return [{ ...row }];
+      },
+      async saveAccess(_u: string, _rowId: string, accessToken: string, expiresAt: Date) {
+        row = { ...row, accessToken, accessTokenExpiresAt: expiresAt };
+      },
+      async clear() {
+        row = { ...row, accessToken: null, refreshToken: null, accessTokenExpiresAt: null, scope: null };
+      },
+    };
+    const connections = new Map<string, Connection>();
+    const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    const f = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === TOKEN_URL) return ok({ access_token: "handler-new-access-SECRET", expires_in: 3600 });
+      if (url.includes("youtube/v3/channels")) return ok({ items: [{ id: UC, snippet: { title: "My Channel" } }] });
+      if (url === REVOKE_URL) return ok({});
+      throw new Error(`unexpected fetch ${url} ${JSON.stringify(init)}`);
+    }) as unknown as typeof fetch;
+    const account = createYoutubeAccount({
+      tokens,
+      connections: {
+        async get(u) {
+          return connections.get(u) ?? null;
+        },
+        async set(u, channels) {
+          connections.set(u, { channels, connectedAt: new Date(NOW).toISOString() });
+        },
+        async delete(u) {
+          connections.delete(u);
+        },
+      },
+      captions: { async deleteForUser() {} },
+      quota: createQuotaLedger({ store: memoryQuotaStore(), budget: 1000, now: () => NOW }),
+      fetch: f,
+      clientId: "cid",
+      clientSecret: "csecret",
+      now: () => NOW,
+    });
+    const d = { requireUser: vi.fn(async () => user), account: async () => account };
+    const secrets = ["handler-access-SECRET", "handler-refresh-SECRET", "handler-new-access-SECRET"];
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => {}),
+    );
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+      throw new Error("live network must not be called");
+    });
+    try {
+      // Connect.
+      const post = await handleConnectionRequest(req("POST", { origin: "https://tubecheck.example" }), d);
+      expect(post.status).toBe(200);
+      const postText = await post.text();
+      expect(JSON.parse(postText)).toEqual({
+        connected: true,
+        channels: [{ channelId: UC, title: "My Channel" }],
+        connectedAt: new Date(NOW).toISOString(),
+      });
+      for (const s of secrets) expect(postText).not.toContain(s);
+
+      // Refresh through the same handler when the access token is expired.
+      row = { ...row, accessTokenExpiresAt: new Date(NOW - 1_000) };
+      const refreshed = await handleConnectionRequest(req("POST", { origin: "https://tubecheck.example" }), d);
+      expect(refreshed.status).toBe(200);
+      const refreshedText = await refreshed.text();
+      for (const s of secrets) expect(refreshedText).not.toContain(s);
+      expect(refreshedText).not.toMatch(/[0-9a-f]{80,}/i);
+      expect(row.accessToken).toBe("handler-new-access-SECRET");
+      const channelsCalls = (f as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((c) =>
+        String(c[0]).includes("youtube/v3/channels"),
+      );
+      expect((channelsCalls[1][1] as RequestInit).headers).toMatchObject({ Authorization: "Bearer handler-new-access-SECRET" });
+
+      const get = await handleConnectionRequest(req("GET"), d);
+      const getText = await get.text();
+      for (const s of secrets) expect(getText).not.toContain(s);
+
+      const del = await handleConnectionRequest(req("DELETE"), d);
+      expect(del.status).toBe(200);
+      const delText = await del.text();
+      for (const s of secrets) expect(delText).not.toContain(s);
+      const revokeCalls = (f as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]) === REVOKE_URL);
+      expect(new URLSearchParams(String((revokeCalls[0][1] as RequestInit).body)).get("token")).toBe("handler-refresh-SECRET");
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(f).toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+      for (const spy of spies) spy.mockRestore();
+    }
+    const logged = JSON.stringify(spies.flatMap((s) => s.mock.calls));
+    for (const s of secrets) expect(logged).not.toContain(s);
   });
 });
