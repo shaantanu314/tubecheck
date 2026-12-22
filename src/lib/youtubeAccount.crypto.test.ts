@@ -287,7 +287,7 @@ describe("mongoTokenStore encryption", () => {
     expect(update.$set).toMatchObject(cleared);
   });
 
-  it("disconnect with one tampered row revokes the readable row, clears both rows and deletes the connection; accessToken maps it to token_revoked", async () => {
+  it("disconnect with one tampered row revokes readable tokens from every row, clears both rows and deletes the connection; accessToken maps it to token_revoked", async () => {
     const tampered = flipHexByte((await encryptToken("secret-access", env))!, 0);
     const rows = [
       {
@@ -336,14 +336,18 @@ describe("mongoTokenStore encryption", () => {
 
     const store = mongoTokenStore(fake.db, env);
     await expect(store.allWithYoutube(uid)).rejects.toBeInstanceOf(TokenDecryptionError);
+    await expect(store.allWithYoutubeReadable!(uid)).resolves.toMatchObject([
+      { rowId: ROW_A.toHexString(), accessToken: null, refreshToken: "refresh-a" },
+      { rowId: ROW_C.toHexString(), accessToken: "access-c", refreshToken: "refresh-c" },
+    ]);
     await expect(account.accessToken(uid)).rejects.toMatchObject({ name: "YtConnectError", code: "token_revoked", status: 401 });
     await expect(account.disconnect(uid)).resolves.toBeUndefined();
 
     const revokeCalls = (f as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(
       (c) => String(c[0]) === "https://oauth2.googleapis.com/revoke",
     );
-    expect(revokeCalls).toHaveLength(1);
-    expect(new URLSearchParams(String((revokeCalls[0][1] as RequestInit).body)).get("token")).toBe("refresh-c");
+    const revoked = revokeCalls.map((c) => new URLSearchParams(String((c[1] as RequestInit).body)).get("token"));
+    expect(revoked).toEqual(["refresh-a", "refresh-c"]);
     expect(connections.has(uid)).toBe(false);
     const cleared = {
       accessToken: null,

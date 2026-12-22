@@ -125,20 +125,30 @@ const TOKEN_FIELDS = ["accessToken", "refreshToken", "idToken"] as const;
 export function mongoTokenStore(db: Db, env: TokenCryptoEnv = process.env): TokenStore {
   const col = db.collection<AccountDoc>("account");
 
-  /** Decrypt the row's token fields and collect any legacy plaintext that must be rewritten as ciphertext. */
+  /** Decrypt the row's token fields, keeping readable fields even when another is corrupt, and collect legacy rewrites. */
   const decryptRow = async (a: AccountDoc) => {
     const values: Record<(typeof TOKEN_FIELDS)[number], string | null> = { accessToken: null, refreshToken: null, idToken: null };
     const legacy: Partial<AccountDoc> = {};
+    let corrupt = false;
     for (const field of TOKEN_FIELDS) {
       const raw = a[field];
       if (raw == null) continue;
-      if (typeof raw !== "string") throw new TokenDecryptionError();
-      const out = await decryptToken(raw, env);
-      values[field] = out.value;
-      if (out.legacy && out.value !== null) {
-        const ciphertext = await encryptToken(out.value, env);
-        if (ciphertext !== null) legacy[field] = ciphertext;
+      if (typeof raw !== "string") {
+        corrupt = true;
+        continue;
       }
+      let out: Awaited<ReturnType<typeof decryptToken>>;
+      try {
+        out = await decryptToken(raw, env);
+      } catch (e) {
+        if (e instanceof TokenDecryptionError) {
+          corrupt = true;
+          continue;
+        }
+        throw e;
+      }
+      values[field] = out.value;
+      if (out.legacy) legacy[field] = (await encryptToken(out.value, env))!;
     }
     const tokens: GoogleTokens = {
       rowId: a._id.toHexString(),
@@ -148,7 +158,7 @@ export function mongoTokenStore(db: Db, env: TokenCryptoEnv = process.env): Toke
       scope: a.scope ?? null,
       updatedAt: a.updatedAt ?? a.createdAt ?? null,
     };
-    return { tokens, legacy };
+    return { tokens, legacy, corrupt };
   };
 
   const googleRows = async (userId: string) => {
@@ -156,18 +166,8 @@ export function mongoTokenStore(db: Db, env: TokenCryptoEnv = process.env): Toke
     const rows: GoogleTokens[] = [];
     let corrupt = false;
     for (const a of docs) {
-      let decrypted: Awaited<ReturnType<typeof decryptRow>>;
-      try {
-        decrypted = await decryptRow(a);
-      } catch (e) {
-        // One corrupt row must not stop readable rows from decrypting or being revoked.
-        if (e instanceof TokenDecryptionError) {
-          corrupt = true;
-          continue;
-        }
-        throw e;
-      }
-      const { tokens, legacy } = decrypted;
+      const { tokens, legacy, corrupt: rowCorrupt } = await decryptRow(a);
+      if (rowCorrupt) corrupt = true;
       if (Object.keys(legacy).length > 0) {
         // User-filtered, so a read can only rewrite the signed-in user's own row. `updatedAt` is left alone
         // so converting storage format never changes which row newest-wins chooses.
