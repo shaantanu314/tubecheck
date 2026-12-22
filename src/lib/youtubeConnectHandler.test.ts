@@ -171,6 +171,7 @@ describe("YouTube connection handler token exposure", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
       throw new Error("live network must not be called");
     });
+    let logged = "";
     try {
       // Connect.
       const post = await handleConnectionRequest(req("POST", { origin: "https://tubecheck.example" }), d);
@@ -209,11 +210,11 @@ describe("YouTube connection handler token exposure", () => {
 
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(f).toHaveBeenCalled();
+      logged = JSON.stringify(spies.flatMap((s) => s.mock.calls));
     } finally {
       fetchSpy.mockRestore();
       for (const spy of spies) spy.mockRestore();
     }
-    const logged = JSON.stringify(spies.flatMap((s) => s.mock.calls));
     for (const s of secrets) expect(logged).not.toContain(s);
   });
 });

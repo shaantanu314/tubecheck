@@ -326,7 +326,7 @@ describe("encrypted token lifecycle", () => {
           accessToken: await encryptToken(revokeTokens.access, env),
           refreshToken: await encryptToken(revokeTokens.refresh, env),
           idToken: await encryptToken(revokeTokens.id, env),
-          // Same user as connect: connect rewrote ROW_A; use a distinct user for revoke so clear/revoke run cleanly.
+          // Same user as connect/disconnect, so disconnect revokes and clears ROW_C too.
           userId: USER_A,
           updatedAt: new Date(NOW - 1_000),
         }),
@@ -340,6 +340,7 @@ describe("encrypted token lifecycle", () => {
     const spies = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
       vi.spyOn(console, method).mockImplementation(() => {}),
     );
+    let logged = "";
     try {
       const account = makeAccount(fake.db, f);
       const uid = USER_A.toHexString();
@@ -348,10 +349,10 @@ describe("encrypted token lifecycle", () => {
       fake.row(ROW_B).updatedAt = new Date(NOW + 1_000);
       expect(await account.accessToken(uid)).toBe(refreshTokens.newAccess);
       await account.disconnect(uid);
+      logged = JSON.stringify(spies.flatMap((s) => s.mock.calls));
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
-    const logged = JSON.stringify(spies.flatMap((s) => s.mock.calls));
     for (const secret of [
       connectTokens.access,
       connectTokens.refresh,
