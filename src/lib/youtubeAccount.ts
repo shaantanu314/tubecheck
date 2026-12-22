@@ -1,6 +1,5 @@
 import { ObjectId, type Db } from "mongodb";
 import { QuotaExhaustedError, type QuotaLedger } from "./quota";
-import { decryptToken, encryptToken, type TokenCryptoEnv } from "./tokenCrypto";
 import { YT_SCOPES } from "./youtubeScopes";
 
 /**
@@ -116,19 +115,17 @@ export function accountUserFilter(userId: string): { userId: string | { $in: (Ob
   return /^[a-f0-9]{24}$/i.test(userId) ? { userId: { $in: [new ObjectId(userId), userId] } } : { userId };
 }
 
-export function mongoTokenStore(db: Db, env: TokenCryptoEnv = process.env): TokenStore {
+export function mongoTokenStore(db: Db): TokenStore {
   const col = db.collection<AccountDoc>("account");
-  // Better Auth encrypts OAuth tokens at rest; legacy rows may still hold plaintext (decryptToken returns those as-is).
-  const toTokens = async (a: AccountDoc): Promise<GoogleTokens> => ({
+  const toTokens = (a: AccountDoc): GoogleTokens => ({
     rowId: a._id.toHexString(),
-    accessToken: (await decryptToken(a.accessToken, env)).value,
-    refreshToken: (await decryptToken(a.refreshToken, env)).value,
+    accessToken: a.accessToken ?? null,
+    refreshToken: a.refreshToken ?? null,
     accessTokenExpiresAt: a.accessTokenExpiresAt ?? null,
     scope: a.scope ?? null,
     updatedAt: a.updatedAt ?? a.createdAt ?? null,
   });
-  const googleRows = async (userId: string) =>
-    Promise.all((await col.find({ ...accountUserFilter(userId), providerId: "google" }).toArray()).map(toTokens));
+  const googleRows = async (userId: string) => (await col.find({ ...accountUserFilter(userId), providerId: "google" }).toArray()).map(toTokens);
   return {
     async get(userId) {
       return chooseGoogleRow(await googleRows(userId));
@@ -138,11 +135,10 @@ export function mongoTokenStore(db: Db, env: TokenCryptoEnv = process.env): Toke
     },
     async saveAccess(userId, rowId, accessToken, expiresAt) {
       if (!/^[a-f0-9]{24}$/i.test(rowId)) return;
-      const ciphertext = (await encryptToken(accessToken, env))!;
       // Filtered on the user as well, so a row id can never be used to touch another user's account.
       await col.updateOne(
         { _id: new ObjectId(rowId), ...accountUserFilter(userId), providerId: "google" },
-        { $set: { accessToken: ciphertext, accessTokenExpiresAt: expiresAt, updatedAt: new Date() } },
+        { $set: { accessToken, accessTokenExpiresAt: expiresAt, updatedAt: new Date() } },
       );
     },
     async clear(userId) {
