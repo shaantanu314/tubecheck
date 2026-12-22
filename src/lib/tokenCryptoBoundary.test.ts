@@ -29,7 +29,7 @@ describe("token crypto boundary", () => {
     for (const file of clientFiles) {
       const text = fs.readFileSync(file, "utf8");
       const relative = path.relative(ROOT, file);
-      if (/from ['"](?:@\/lib\/(?:tokenCrypto|youtubeAccount)|(?:\.\.?\/)+(?:lib\/)?(?:tokenCrypto|youtubeAccount))['"]/.test(text)) {
+      if (/(?:@\/lib\/|(?:\.\.?\/)+(?:lib\/)?)(?:tokenCrypto|youtubeAccount)(?=['"])/.test(text)) {
         offences.push(`${relative} imports the token/crypto module`);
       }
       if (/\bBETTER_AUTH_SECRET\b/.test(text)) {
@@ -52,6 +52,16 @@ describe("token crypto boundary", () => {
       expect(
         pattern.test(`import { thing } from "${specifier}";`),
         `guard pattern should reject client import of ${specifier}`,
+      ).toBe(true);
+    }
+    for (const specifier of ["@/lib/tokenCrypto", "@/lib/youtubeAccount"]) {
+      expect(
+        pattern.test(`import "${specifier}";`),
+        `guard pattern should reject side-effect client import of ${specifier}`,
+      ).toBe(true);
+      expect(
+        pattern.test(`const m = require("${specifier}");`),
+        `guard pattern should reject client require of ${specifier}`,
       ).toBe(true);
     }
   });
