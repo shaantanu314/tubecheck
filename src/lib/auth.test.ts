@@ -274,6 +274,43 @@ describe("OAuth token encryption", () => {
     expect(await decryptToken(storedRefresh, env)).toEqual({ value: "1//updated-refresh", legacy: false });
   });
 
+  it("keeps a legacy plaintext refresh token unchanged when Google's refresh response omits refresh_token, while storing the new access token as ciphertext", async () => {
+    const { auth, db } = googleAuth();
+    const { headers, userId } = await signedInUser(auth);
+    const legacyRefresh = "1//legacy-plain-refresh";
+    db.account.push({
+      id: "legacy-no-rotate",
+      userId,
+      providerId: "google",
+      accountId: "google-sub-legacy",
+      accessToken: "ya29.legacy-plain-access",
+      refreshToken: legacyRefresh,
+      accessTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      refreshTokenExpiresAt: null,
+      scope: ["openid", "email", ...YT_SCOPES].join(","),
+      idToken: null,
+      password: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const { calls } = mockGoogleFetch({ access_token: "ya29.updated-access", expires_in: 3600, token_type: "Bearer" });
+
+    await auth.api.refreshToken({ headers, body: { accountId: "legacy-no-rotate" } });
+
+    const tokenCall = calls.find((c) => c.url === "https://oauth2.googleapis.com/token");
+    expect(tokenCall?.body).toContain("refresh_token=1%2F%2Flegacy-plain-refresh");
+
+    const updated = db.account.find((a) => a.id === "legacy-no-rotate")!;
+    const storedAccess = String(updated.accessToken);
+    expect(storedAccess).not.toContain("ya29.updated-access");
+    expect(isTokenCiphertext(storedAccess)).toBe(true);
+    expect(await decryptToken(storedAccess, env)).toEqual({ value: "ya29.updated-access", legacy: false });
+    // Better Auth re-stores the existing refresh token verbatim when Google does not rotate it (the app-side
+    // token store rewrites legacy plaintext rows as ciphertext on its next read).
+    expect(updated.refreshToken).toBe(legacyRefresh);
+    expect(await decryptToken(String(updated.refreshToken), env)).toEqual({ value: legacyRefresh, legacy: true });
+  });
+
   it("uses only the server env secret, never NEXT_PUBLIC_*, and keeps email/password sign-in and sessions working", async () => {
     const publicSecretName = ["NEXT", "PUBLIC", "BETTER_AUTH_SECRET"].join("_");
     const publicSecret = "public-secret-that-must-never-be-used-for-tokens";
