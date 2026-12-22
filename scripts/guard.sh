@@ -34,7 +34,7 @@ done
 for f in $(echo "$files" | grep -E '\.(t|j)sx?$' || true); do
   [ -f "$f" ] || continue
   if head -5 "$f" | grep -qE "^['\"]use client['\"]"; then
-    grep -qE "from ['\"](mongodb|@/lib/db|@/lib/auth|@/lib/tokenCrypto|@/lib/youtubeAccount)['\"]|require\(['\"](mongodb|@/lib/db|@/lib/auth|@/lib/tokenCrypto|@/lib/youtubeAccount)['\"]|import ['\"](mongodb|@/lib/db|@/lib/auth|@/lib/tokenCrypto|@/lib/youtubeAccount)['\"]" "$f" \
+    grep -qE "(from|require\(|import)\s*\(?['\"](mongodb|@/lib/(db|auth|tokenCrypto|youtubeAccount|youtubeAccountServer)|(\.\.?/)+(lib/)?(tokenCrypto|youtubeAccount|youtubeAccountServer))['\"]" "$f" \
       && err "$f is a client component but imports server-only modules (database, auth or token crypto)"
     grep -qE 'MONGODB_URI|BETTER_AUTH_SECRET|GOOGLE_CLIENT_SECRET|RESEND_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|_SECRET' "$f" \
       && err "$f is a client component but references a server-only key"
