@@ -1,9 +1,11 @@
 // @vitest-environment node
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { memoryAdapter } from "better-auth/adapters/memory";
+import { ObjectId, type Db } from "mongodb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAuth, googleProviderFromEnv, trustedOriginsFromEnv } from "./auth";
 import { decryptToken, isTokenCiphertext } from "./tokenCrypto";
+import { createYoutubeAccount, mongoTokenStore, type TokenStore } from "./youtubeAccount";
 import { YT_SCOPES } from "./youtubeScopes";
 
 const env = {
@@ -48,6 +50,62 @@ function googleAuth() {
   const auth = createAuth(memoryAdapter(db), googleEnv);
   return { auth, db };
 }
+
+/** Minimal Mongo-like view over the memory adapter's account rows, so tests can use the production token store. */
+function mongoLikeAccountDb(rows: AccountRow[]): Db {
+  const oidFor = (id: string) => new ObjectId(createHash("sha256").update(id).digest("hex").slice(0, 24));
+  const matches = (row: AccountRow, filter: Record<string, unknown>) => {
+    if (filter.providerId !== undefined && row.providerId !== filter.providerId) return false;
+    if (filter._id !== undefined && !(filter._id instanceof ObjectId && oidFor(row.id).equals(filter._id))) return false;
+    const user = filter.userId;
+    if (typeof user === "string") return row.userId === user;
+    if (user && typeof user === "object" && "$in" in user) {
+      const ids = (user as { $in: unknown[] }).$in;
+      return ids.some((v) => (v instanceof ObjectId ? v.toHexString() : String(v)) === row.userId);
+    }
+    return user === undefined;
+  };
+  const collection = {
+    find: (filter: Record<string, unknown>) => ({
+      toArray: async () => rows.filter((r) => matches(r, filter)).map((r) => ({ ...r, _id: oidFor(r.id) })),
+    }),
+    updateOne: async (filter: Record<string, unknown>, update: { $set: Record<string, unknown> }) => {
+      const row = rows.find((r) => matches(r, filter));
+      if (row) Object.assign(row, update.$set);
+      return { matchedCount: row ? 1 : 0, modifiedCount: row ? 1 : 0 };
+    },
+    updateMany: async (filter: Record<string, unknown>, update: { $set: Record<string, unknown> }) => {
+      const matched = rows.filter((r) => matches(r, filter));
+      for (const row of matched) Object.assign(row, update.$set);
+      return { matchedCount: matched.length, modifiedCount: matched.length };
+    },
+  };
+  return {
+    collection: (name: string) => {
+      if (name !== "account") throw new Error(`Unexpected collection in test: ${name}`);
+      return collection;
+    },
+  } as unknown as Db;
+}
+
+function youtubeAccountWith(tokens: TokenStore, fetchImpl: typeof fetch) {
+  return createYoutubeAccount({
+    tokens,
+    connections: {
+      get: async () => null,
+      set: async () => {},
+      delete: async () => {},
+    },
+    captions: { deleteForUser: async () => {} },
+    quota: { reserve: async () => {}, record: async () => {}, usedToday: async () => 0 },
+    fetch: fetchImpl,
+    clientId: googleEnv.GOOGLE_CLIENT_ID,
+    clientSecret: googleEnv.GOOGLE_CLIENT_SECRET,
+  });
+}
+
+const okToken = (body: Record<string, unknown>) =>
+  vi.fn(async () => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
 
 const GOOGLE_KID = "test-google-key";
 const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -299,6 +357,74 @@ describe("OAuth token encryption", () => {
 
     const session = await auth.api.getSession({ headers });
     expect(session?.user.id).toBe(userId);
+  });
+
+  it("createYoutubeAccount reads auth-encrypted rows decrypted, refreshes with the plaintext refresh token, and stores ciphertext auth can read", async () => {
+    const { auth, db } = googleAuth();
+    const { headers, userId } = await signedInUser(auth);
+    mockGoogleFetch();
+    await linkGoogle(auth, headers, { accessToken: "ya29.plain-access", refreshToken: "1//plain-refresh" });
+
+    const linked = db.account.find((a) => a.providerId === "google")!;
+    expect(isTokenCiphertext(String(linked.accessToken))).toBe(true);
+    // linkSocialAccount with an idToken doesn't pass scopes; the OAuth callback stores the YouTube scopes it granted.
+    linked.scope = ["openid", "email", ...YT_SCOPES].join(",");
+    const ytFetch = okToken({ access_token: "ya29.yt-refreshed", expires_in: 3600 });
+    const yt = youtubeAccountWith(mongoTokenStore(mongoLikeAccountDb(db.account), googleEnv), ytFetch);
+
+    // A fresh access token read from the encrypted row is decrypted before use.
+    expect(await yt.accessToken(userId)).toBe("ya29.plain-access");
+    expect(ytFetch).not.toHaveBeenCalled();
+
+    // Once expired, the refresh call sends the decrypted refresh token and saves new ciphertext.
+    linked.accessTokenExpiresAt = new Date(Date.now() - 1000);
+    expect(await yt.accessToken(userId)).toBe("ya29.yt-refreshed");
+    const [, init] = (ytFetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
+    expect(new URLSearchParams(String(init.body)).get("refresh_token")).toBe("1//plain-refresh");
+
+    const storedAccess = String(linked.accessToken);
+    expect(isTokenCiphertext(storedAccess)).toBe(true);
+    expect(await decryptToken(storedAccess, env)).toEqual({ value: "ya29.yt-refreshed", legacy: false });
+
+    // Better Auth's own read path decrypts the ciphertext mongoTokenStore wrote.
+    const token = await auth.api.getAccessToken({ headers, body: { accountId: linked.id } });
+    expect(token.accessToken).toBe("ya29.yt-refreshed");
+  });
+
+  it("mongoTokenStore reads a pre-existing plaintext YouTube row and encrypts its next refresh", async () => {
+    const { auth, db } = googleAuth();
+    const { userId } = await signedInUser(auth);
+    const legacyAccess = "ya29.legacy-plain-access";
+    const legacyRefresh = "1//legacy-plain-refresh";
+    db.account.push({
+      id: "legacy-google-account",
+      userId,
+      providerId: "google",
+      accountId: "google-sub-legacy",
+      accessToken: legacyAccess,
+      refreshToken: legacyRefresh,
+      accessTokenExpiresAt: new Date(Date.now() - 1000),
+      refreshTokenExpiresAt: null,
+      scope: ["openid", "email", ...YT_SCOPES].join(","),
+      idToken: null,
+      password: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const store = mongoTokenStore(mongoLikeAccountDb(db.account), googleEnv);
+    expect(await store.get(userId)).toMatchObject({ accessToken: legacyAccess, refreshToken: legacyRefresh });
+
+    const ytFetch = okToken({ access_token: "ya29.legacy-updated", expires_in: 3600 });
+    const yt = youtubeAccountWith(store, ytFetch);
+    expect(await yt.accessToken(userId)).toBe("ya29.legacy-updated");
+    const [, init] = (ytFetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
+    expect(new URLSearchParams(String(init.body)).get("refresh_token")).toBe(legacyRefresh);
+
+    const raw = db.account.find((a) => a.id === "legacy-google-account")!;
+    const storedAccess = String(raw.accessToken);
+    expect(storedAccess).not.toContain("ya29.legacy-updated");
+    expect(isTokenCiphertext(storedAccess)).toBe(true);
+    expect(await decryptToken(storedAccess, env)).toEqual({ value: "ya29.legacy-updated", legacy: false });
   });
 
   it("runs token encryption tests on the in-memory adapter and makes no network calls", async () => {
