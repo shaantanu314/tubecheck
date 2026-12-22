@@ -66,6 +66,8 @@ export type TokenStore = {
   get(userId: string): Promise<GoogleTokens | null>;
   /** Every Google row of the user that holds any YouTube scope (what disconnect must revoke and clear). */
   allWithYoutube(userId: string): Promise<GoogleTokens[]>;
+  /** Decodable YouTube-scoped rows only, so disconnect can still revoke readable tokens when another row is corrupt. */
+  allWithYoutubeReadable?(userId: string): Promise<GoogleTokens[]>;
   saveAccess(userId: string, rowId: string, accessToken: string, expiresAt: Date): Promise<void>;
   /** Removes the tokens and scopes of every Google row that holds a YouTube scope. The rows stay, so sign-in keeps working. */
   clear(userId: string): Promise<void>;
@@ -152,8 +154,20 @@ export function mongoTokenStore(db: Db, env: TokenCryptoEnv = process.env): Toke
   const googleRows = async (userId: string) => {
     const docs = await col.find({ ...accountUserFilter(userId), providerId: "google" }).toArray();
     const rows: GoogleTokens[] = [];
+    let corrupt = false;
     for (const a of docs) {
-      const { tokens, legacy } = await decryptRow(a);
+      let decrypted: Awaited<ReturnType<typeof decryptRow>>;
+      try {
+        decrypted = await decryptRow(a);
+      } catch (e) {
+        // One corrupt row must not stop readable rows from decrypting or being revoked.
+        if (e instanceof TokenDecryptionError) {
+          corrupt = true;
+          continue;
+        }
+        throw e;
+      }
+      const { tokens, legacy } = decrypted;
       if (Object.keys(legacy).length > 0) {
         // User-filtered, so a read can only rewrite the signed-in user's own row. `updatedAt` is left alone
         // so converting storage format never changes which row newest-wins chooses.
@@ -161,16 +175,22 @@ export function mongoTokenStore(db: Db, env: TokenCryptoEnv = process.env): Toke
       }
       rows.push(tokens);
     }
-    return rows;
+    return { rows, corrupt };
   };
+  const readableYoutubeRows = async (userId: string) => (await googleRows(userId)).rows.filter((r) => holdsAny(r.scope));
 
   return {
     async get(userId) {
-      return chooseGoogleRow(await googleRows(userId));
+      const { rows, corrupt } = await googleRows(userId);
+      if (corrupt) throw new TokenDecryptionError();
+      return chooseGoogleRow(rows);
     },
     async allWithYoutube(userId) {
-      return (await googleRows(userId)).filter((r) => holdsAny(r.scope));
+      const { rows, corrupt } = await googleRows(userId);
+      if (corrupt) throw new TokenDecryptionError();
+      return rows.filter((r) => holdsAny(r.scope));
     },
+    allWithYoutubeReadable: readableYoutubeRows,
     async saveAccess(userId, rowId, accessToken, expiresAt) {
       if (!/^[a-f0-9]{24}$/i.test(rowId)) return;
       // Filtered on the user as well, so a row id can never be used to touch another user's account.
@@ -347,11 +367,10 @@ export function createYoutubeAccount(deps: {
     },
 
     async disconnect(userId) {
-      // A corrupt token row can't be revoked at Google; clear() below still nulls it, so don't abort the clean-up.
-      const rows = await deps.tokens.allWithYoutube(userId).catch((e: unknown) => {
-        if (e instanceof TokenDecryptionError) return [];
-        throw e;
-      });
+      // Revoke every decodable YouTube row; clear() below still nulls any corrupt row without decrypting it.
+      const rows = deps.tokens.allWithYoutubeReadable
+        ? await deps.tokens.allWithYoutubeReadable(userId)
+        : await deps.tokens.allWithYoutube(userId);
       // Revoke at Google every row of this user that holds YouTube access (best effort), then delete everything.
       for (const t of rows) {
         const token = t.refreshToken ?? t.accessToken;
