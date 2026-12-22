@@ -298,7 +298,11 @@ export function createYoutubeAccount(deps: {
   }
 
   async function accessToken(userId: string): Promise<string> {
-    const t = await deps.tokens.get(userId);
+    const t = await deps.tokens.get(userId).catch((e: unknown) => {
+      // An unreadable stored token means the user must reconnect; never surface it as a 500 or treat it as valid.
+      if (e instanceof TokenDecryptionError) throw new YtConnectError("token_revoked");
+      throw e;
+    });
     if (!t || (!t.accessToken && !t.refreshToken)) throw new YtConnectError("not_connected");
     if (!hasAllScopes(t.scope)) throw new YtConnectError("scope_missing");
     const fresh = t.accessToken && (!t.accessTokenExpiresAt || t.accessTokenExpiresAt.getTime() - EXPIRY_SLACK_MS > now());
@@ -343,8 +347,13 @@ export function createYoutubeAccount(deps: {
     },
 
     async disconnect(userId) {
+      // A corrupt token row can't be revoked at Google; clear() below still nulls it, so don't abort the clean-up.
+      const rows = await deps.tokens.allWithYoutube(userId).catch((e: unknown) => {
+        if (e instanceof TokenDecryptionError) return [];
+        throw e;
+      });
       // Revoke at Google every row of this user that holds YouTube access (best effort), then delete everything.
-      for (const t of await deps.tokens.allWithYoutube(userId)) {
+      for (const t of rows) {
         const token = t.refreshToken ?? t.accessToken;
         if (!token) continue;
         try {

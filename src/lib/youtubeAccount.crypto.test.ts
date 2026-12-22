@@ -287,6 +287,69 @@ describe("mongoTokenStore encryption", () => {
     expect(update.$set).toMatchObject(cleared);
   });
 
+  it("disconnect with one tampered row still clears both rows and deletes the connection; accessToken maps it to token_revoked", async () => {
+    const tampered = flipHexByte((await encryptToken("secret-access", env))!, 0);
+    const rows = [
+      {
+        _id: ROW_A,
+        userId: USER_A,
+        providerId: "google",
+        accessToken: tampered,
+        refreshToken: await encryptToken("refresh-a", env),
+        scope: FULL_SCOPE,
+        updatedAt: new Date(NOW),
+      },
+      {
+        _id: ROW_C,
+        userId: USER_A,
+        providerId: "google",
+        accessToken: await encryptToken("access-c", env),
+        refreshToken: await encryptToken("refresh-c", env),
+        scope: YT_SCOPES[0],
+        updatedAt: new Date(NOW - 1_000),
+      },
+    ];
+    const fake = fakeDb(rows);
+    const uid = USER_A.toHexString();
+    const connections = new Map<string, Connection>([[uid, { channels: [{ channelId: "UCabcdefghijklmnopqrstuv", title: "A" }], connectedAt: new Date(NOW).toISOString() }]]);
+    const f = vi.fn(async () => new Response("{}", { status: 200 })) as unknown as typeof fetch;
+    const account = createYoutubeAccount({
+      tokens: mongoTokenStore(fake.db, env),
+      connections: {
+        async get(u) {
+          return connections.get(u) ?? null;
+        },
+        async set(u, channels) {
+          connections.set(u, { channels, connectedAt: new Date(NOW).toISOString() });
+        },
+        async delete(u) {
+          connections.delete(u);
+        },
+      },
+      captions: { async deleteForUser() {} },
+      quota: createQuotaLedger({ store: memoryQuotaStore(), budget: 1000, now: () => NOW }),
+      fetch: f,
+      clientId: "cid",
+      clientSecret: "csecret",
+      now: () => NOW,
+    });
+
+    await expect(account.accessToken(uid)).rejects.toMatchObject({ name: "YtConnectError", code: "token_revoked", status: 401 });
+    await expect(account.disconnect(uid)).resolves.toBeUndefined();
+
+    expect(connections.has(uid)).toBe(false);
+    const cleared = {
+      accessToken: null,
+      refreshToken: null,
+      idToken: null,
+      accessTokenExpiresAt: null,
+      refreshTokenExpiresAt: null,
+      scope: null,
+    };
+    expect(fake.row(ROW_A)).toMatchObject(cleared);
+    expect(fake.row(ROW_C)).toMatchObject(cleared);
+  });
+
   it("a malformed or tampered token row causes a named error and never logs the token or treats ciphertext as plaintext", async () => {
     const plaintext = "ya29.secret-token-value";
     const tampered = flipHexByte((await encryptToken(plaintext, env))!, 0);

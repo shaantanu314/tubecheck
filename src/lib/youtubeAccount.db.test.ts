@@ -3,6 +3,7 @@ import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { describe, expect, it } from "vitest";
 import { useTestDb } from "@/test/db";
 import { createAuth } from "./auth";
+import { isTokenCiphertext } from "./tokenCrypto";
 import { mongoTokenStore } from "./youtubeAccount";
 import { YT_SCOPES } from "./youtubeScopes";
 
@@ -52,7 +53,7 @@ describe.skipIf(!process.env.MONGODB_URI_TEST)("mongoTokenStore with Better Auth
     const rows = await db.collection("account").find({ providerId: "google" }).toArray();
     const signIn = rows.find((r) => r.accountId === "signin-google");
     const owner = rows.find((r) => r.accountId === "owner-google");
-    expect(signIn?.accessToken).toBe("access-signin-google");
+    expect(isTokenCiphertext(signIn?.accessToken ?? "")).toBe(true);
     expect(owner).toMatchObject({ accessToken: null, refreshToken: null, scope: null });
     expect(await store.allWithYoutube(user.id)).toEqual([]);
   });
