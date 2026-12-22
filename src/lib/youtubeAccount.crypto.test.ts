@@ -405,6 +405,35 @@ describe("mongoTokenStore encryption", () => {
     }
   });
 
+  it("a tampered refreshToken or idToken also raises TokenDecryptionError without rewriting the row", async () => {
+    const plain = "ya29.tampered-secret";
+    const tampered = flipHexByte((await encryptToken(plain, env))!, 0);
+    for (const field of ["refreshToken", "idToken"] as const) {
+      const row = {
+        _id: ROW_A,
+        userId: USER_A,
+        providerId: "google",
+        accessToken: await encryptToken("ok-access", env),
+        [field]: tampered,
+        scope: FULL_SCOPE,
+        updatedAt: new Date(NOW),
+      };
+      const fake = fakeDb([row]);
+      const store = mongoTokenStore(fake.db, env);
+      for (const read of [() => store.get(USER_A.toHexString()), () => store.allWithYoutube(USER_A.toHexString())]) {
+        const err = await read().then(
+          () => null,
+          (e: unknown) => e,
+        );
+        expect(err).toBeInstanceOf(TokenDecryptionError);
+        expect((err as Error).message).not.toContain(plain);
+        expect((err as Error).message).not.toContain(tampered);
+      }
+      expect(fake.ops).toHaveLength(0);
+      expect(fake.row(ROW_A)[field]).toBe(tampered);
+    }
+  });
+
   it("never reads or writes another user's Google row, and tokens are absent from any returned status or view", async () => {
     const aRow = await encryptedDoc();
     const bRow = await encryptedDoc({
