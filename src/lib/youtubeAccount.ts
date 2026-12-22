@@ -1,5 +1,6 @@
 import { ObjectId, type Db } from "mongodb";
 import { QuotaExhaustedError, type QuotaLedger } from "./quota";
+import { decryptToken, encryptToken, TokenDecryptionError, type TokenCryptoEnv } from "./tokenCrypto";
 import { YT_SCOPES } from "./youtubeScopes";
 
 /**
@@ -65,6 +66,8 @@ export type TokenStore = {
   get(userId: string): Promise<GoogleTokens | null>;
   /** Every Google row of the user that holds any YouTube scope (what disconnect must revoke and clear). */
   allWithYoutube(userId: string): Promise<GoogleTokens[]>;
+  /** Decodable YouTube-scoped rows only, so disconnect can still revoke readable tokens when another row is corrupt. */
+  allWithYoutubeReadable?(userId: string): Promise<GoogleTokens[]>;
   saveAccess(userId: string, rowId: string, accessToken: string, expiresAt: Date): Promise<void>;
   /** Removes the tokens and scopes of every Google row that holds a YouTube scope. The rows stay, so sign-in keeps working. */
   clear(userId: string): Promise<void>;
@@ -84,7 +87,9 @@ type AccountDoc = {
   providerId: string;
   accessToken?: string | null;
   refreshToken?: string | null;
+  idToken?: string | null;
   accessTokenExpiresAt?: Date | null;
+  refreshTokenExpiresAt?: Date | null;
   scope?: string | null;
   updatedAt?: Date | null;
   createdAt?: Date | null;
@@ -115,38 +120,105 @@ export function accountUserFilter(userId: string): { userId: string | { $in: (Ob
   return /^[a-f0-9]{24}$/i.test(userId) ? { userId: { $in: [new ObjectId(userId), userId] } } : { userId };
 }
 
-export function mongoTokenStore(db: Db): TokenStore {
+const TOKEN_FIELDS = ["accessToken", "refreshToken", "idToken"] as const;
+
+export function mongoTokenStore(db: Db, env: TokenCryptoEnv = process.env): TokenStore {
   const col = db.collection<AccountDoc>("account");
-  const toTokens = (a: AccountDoc): GoogleTokens => ({
-    rowId: a._id.toHexString(),
-    accessToken: a.accessToken ?? null,
-    refreshToken: a.refreshToken ?? null,
-    accessTokenExpiresAt: a.accessTokenExpiresAt ?? null,
-    scope: a.scope ?? null,
-    updatedAt: a.updatedAt ?? a.createdAt ?? null,
-  });
-  const googleRows = async (userId: string) => (await col.find({ ...accountUserFilter(userId), providerId: "google" }).toArray()).map(toTokens);
+
+  /** Decrypt the row's token fields, keeping readable fields even when another is corrupt, and collect legacy rewrites. */
+  const decryptRow = async (a: AccountDoc) => {
+    const values: Record<(typeof TOKEN_FIELDS)[number], string | null> = { accessToken: null, refreshToken: null, idToken: null };
+    const legacy: Partial<AccountDoc> = {};
+    let corrupt = false;
+    for (const field of TOKEN_FIELDS) {
+      const raw = a[field];
+      if (raw == null) continue;
+      if (typeof raw !== "string") {
+        corrupt = true;
+        continue;
+      }
+      let out: Awaited<ReturnType<typeof decryptToken>>;
+      try {
+        out = await decryptToken(raw, env);
+      } catch (e) {
+        if (e instanceof TokenDecryptionError) {
+          corrupt = true;
+          continue;
+        }
+        throw e;
+      }
+      values[field] = out.value;
+      if (out.legacy) legacy[field] = (await encryptToken(out.value, env))!;
+    }
+    const tokens: GoogleTokens = {
+      rowId: a._id.toHexString(),
+      accessToken: values.accessToken,
+      refreshToken: values.refreshToken,
+      accessTokenExpiresAt: a.accessTokenExpiresAt ?? null,
+      scope: a.scope ?? null,
+      updatedAt: a.updatedAt ?? a.createdAt ?? null,
+    };
+    return { tokens, legacy, corrupt };
+  };
+
+  const googleRows = async (userId: string) => {
+    const docs = await col.find({ ...accountUserFilter(userId), providerId: "google" }).toArray();
+    const rows: GoogleTokens[] = [];
+    let corrupt = false;
+    for (const a of docs) {
+      const { tokens, legacy, corrupt: rowCorrupt } = await decryptRow(a);
+      // Only a corrupt row this store acts on (YouTube-scoped) blocks the read; a corrupt sign-in row is
+      // ignored and can be healed by disconnect + reconnect.
+      if (rowCorrupt && holdsAny(tokens.scope)) corrupt = true;
+      if (Object.keys(legacy).length > 0) {
+        // User-filtered, so a read can only rewrite the signed-in user's own row. `updatedAt` is left alone
+        // so converting storage format never changes which row newest-wins chooses.
+        await col.updateOne({ _id: a._id, ...accountUserFilter(userId), providerId: "google" }, { $set: legacy });
+      }
+      rows.push(tokens);
+    }
+    return { rows, corrupt };
+  };
+  const readableYoutubeRows = async (userId: string) => (await googleRows(userId)).rows.filter((r) => holdsAny(r.scope));
+
   return {
     async get(userId) {
-      return chooseGoogleRow(await googleRows(userId));
+      const { rows, corrupt } = await googleRows(userId);
+      if (corrupt) throw new TokenDecryptionError();
+      return chooseGoogleRow(rows);
     },
     async allWithYoutube(userId) {
-      return (await googleRows(userId)).filter((r) => holdsAny(r.scope));
+      const { rows, corrupt } = await googleRows(userId);
+      if (corrupt) throw new TokenDecryptionError();
+      return rows.filter((r) => holdsAny(r.scope));
     },
+    allWithYoutubeReadable: readableYoutubeRows,
     async saveAccess(userId, rowId, accessToken, expiresAt) {
       if (!/^[a-f0-9]{24}$/i.test(rowId)) return;
       // Filtered on the user as well, so a row id can never be used to touch another user's account.
       await col.updateOne(
         { _id: new ObjectId(rowId), ...accountUserFilter(userId), providerId: "google" },
-        { $set: { accessToken, accessTokenExpiresAt: expiresAt, updatedAt: new Date() } },
+        { $set: { accessToken: await encryptToken(accessToken, env), accessTokenExpiresAt: expiresAt, updatedAt: new Date() } },
       );
     },
     async clear(userId) {
-      const rows = (await googleRows(userId)).filter((r) => holdsAny(r.scope));
-      if (rows.length === 0) return;
+      // Filter raw rows by scope without decrypting: a corrupt token must not stop the clean-up.
+      const docs = await col.find({ ...accountUserFilter(userId), providerId: "google" }).toArray();
+      const ids = docs.filter((r) => holdsAny(r.scope)).map((r) => r._id);
+      if (ids.length === 0) return;
       await col.updateMany(
-        { _id: { $in: rows.map((r) => new ObjectId(r.rowId)) }, ...accountUserFilter(userId) },
-        { $set: { accessToken: null, refreshToken: null, accessTokenExpiresAt: null, scope: null, updatedAt: new Date() } },
+        { _id: { $in: ids }, ...accountUserFilter(userId), providerId: "google" },
+        {
+          $set: {
+            accessToken: null,
+            refreshToken: null,
+            idToken: null,
+            accessTokenExpiresAt: null,
+            refreshTokenExpiresAt: null,
+            scope: null,
+            updatedAt: new Date(),
+          },
+        },
       );
     },
   };
@@ -248,7 +320,11 @@ export function createYoutubeAccount(deps: {
   }
 
   async function accessToken(userId: string): Promise<string> {
-    const t = await deps.tokens.get(userId);
+    const t = await deps.tokens.get(userId).catch((e: unknown) => {
+      // An unreadable stored token means the user must reconnect; never surface it as a 500 or treat it as valid.
+      if (e instanceof TokenDecryptionError) throw new YtConnectError("token_revoked");
+      throw e;
+    });
     if (!t || (!t.accessToken && !t.refreshToken)) throw new YtConnectError("not_connected");
     if (!hasAllScopes(t.scope)) throw new YtConnectError("scope_missing");
     const fresh = t.accessToken && (!t.accessTokenExpiresAt || t.accessTokenExpiresAt.getTime() - EXPIRY_SLACK_MS > now());
@@ -293,8 +369,12 @@ export function createYoutubeAccount(deps: {
     },
 
     async disconnect(userId) {
+      // Revoke every decodable YouTube row; clear() below still nulls any corrupt row without decrypting it.
+      const rows = deps.tokens.allWithYoutubeReadable
+        ? await deps.tokens.allWithYoutubeReadable(userId)
+        : await deps.tokens.allWithYoutube(userId);
       // Revoke at Google every row of this user that holds YouTube access (best effort), then delete everything.
-      for (const t of await deps.tokens.allWithYoutube(userId)) {
+      for (const t of rows) {
         const token = t.refreshToken ?? t.accessToken;
         if (!token) continue;
         try {

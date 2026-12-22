@@ -1,17 +1,140 @@
 // @vitest-environment node
+import { generateKeyPairSync, sign } from "node:crypto";
 import { memoryAdapter } from "better-auth/adapters/memory";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAuth, googleProviderFromEnv, trustedOriginsFromEnv } from "./auth";
+import { decryptToken, isTokenCiphertext } from "./tokenCrypto";
+import { YT_SCOPES } from "./youtubeScopes";
 
 const env = {
   BETTER_AUTH_SECRET: "test-secret-that-is-at-least-32-characters-long",
   BETTER_AUTH_URL: "http://localhost:3000",
 };
 
+const googleEnv = {
+  ...env,
+  GOOGLE_CLIENT_ID: "test-google-client-id",
+  GOOGLE_CLIENT_SECRET: "test-google-client-secret",
+};
+
 function memoryAuth(over: Record<string, string> = {}) {
   const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [] };
   return createAuth(memoryAdapter(db), { ...env, ...over });
 }
+
+type AccountRow = Record<string, unknown> & {
+  id: string;
+  userId: string;
+  providerId: string;
+  accountId: string;
+  accessToken?: string | null;
+  refreshToken?: string | null;
+  scope?: string | null;
+};
+
+type MemoryDb = {
+  user: Record<string, unknown>[];
+  session: Record<string, unknown>[];
+  account: AccountRow[];
+  verification: Record<string, unknown>[];
+};
+
+function emptyDb(): MemoryDb {
+  return { user: [], session: [], account: [], verification: [] };
+}
+
+function googleAuth() {
+  const db = emptyDb();
+  const auth = createAuth(memoryAdapter(db), googleEnv);
+  return { auth, db };
+}
+
+const GOOGLE_KID = "test-google-key";
+const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const googlePublicJwk = {
+  ...(publicKey.export({ format: "jwk" }) as Record<string, unknown>),
+  kid: GOOGLE_KID,
+  alg: "RS256",
+  use: "sig",
+};
+
+function googleIdToken(claims: Record<string, unknown>) {
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const input = `${encode({ alg: "RS256", typ: "JWT", kid: GOOGLE_KID })}.${encode(claims)}`;
+  const signature = sign("RSA-SHA256", Buffer.from(input), privateKey).toString("base64url");
+  return `${input}.${signature}`;
+}
+
+function googleClaims(over: Record<string, unknown> = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    iss: "https://accounts.google.com",
+    aud: googleEnv.GOOGLE_CLIENT_ID,
+    sub: "google-sub-1",
+    email: "ada@example.com",
+    email_verified: true,
+    name: "Ada",
+    picture: "https://example.com/ada.png",
+    iat: now,
+    exp: now + 3600,
+    ...over,
+  };
+}
+
+/** Serves Google's certs and token endpoints from memory; any other request fails the test. */
+function mockGoogleFetch(refreshResponse: Record<string, unknown> = {}) {
+  const calls: { url: string; body: string | null }[] = [];
+  const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const body =
+      typeof init?.body === "string" ? init.body : init?.body instanceof URLSearchParams ? init.body.toString() : null;
+    calls.push({ url, body });
+    if (url === "https://www.googleapis.com/oauth2/v3/certs") {
+      return new Response(JSON.stringify({ keys: [googlePublicJwk] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url === "https://oauth2.googleapis.com/token") {
+      return new Response(JSON.stringify(refreshResponse), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    throw new Error(`Unexpected network request in test: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return { calls, fetchMock };
+}
+
+async function signedInUser(auth: ReturnType<typeof createAuth>, email = "ada@example.com") {
+  const up = await auth.api.signUpEmail({ body: { name: "Ada", email, password: "correct horse" } });
+  const res = await auth.api.signInEmail({ body: { email, password: "correct horse" }, asResponse: true });
+  const cookie = (res.headers.get("set-cookie") ?? "").split(";")[0];
+  return { headers: new Headers({ cookie }), userId: up.user.id };
+}
+
+async function linkGoogle(
+  auth: ReturnType<typeof createAuth>,
+  headers: Headers,
+  tokens: { accessToken: string; refreshToken: string; sub?: string },
+) {
+  await auth.api.linkSocialAccount({
+    headers,
+    body: {
+      provider: "google",
+      idToken: {
+        token: googleIdToken(googleClaims({ sub: tokens.sub ?? "google-sub-1" })),
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+      },
+    },
+  });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("createAuth (in-memory database)", () => {
   it("signs a user up with email + password, signs them in and resolves the session from the cookie", async () => {
@@ -41,6 +164,192 @@ describe("createAuth (in-memory database)", () => {
     expect(opts.enabled).toBe(true);
     expect(opts.sendResetPassword).toBeUndefined();
     expect(opts.requireEmailVerification).toBeFalsy();
+  });
+});
+
+describe("OAuth token encryption", () => {
+  it("createAuth enables Better Auth's encryptOAuthTokens option using the server env secret", () => {
+    const auth = memoryAuth();
+    expect(auth.options.account?.encryptOAuthTokens).toBe(true);
+    expect(auth.options.secret).toBe(env.BETTER_AUTH_SECRET);
+  });
+
+  it("linking a Google account with the in-memory adapter stores encrypted access and refresh tokens that the shared helper decrypts", async () => {
+    const { auth, db } = googleAuth();
+    const { headers } = await signedInUser(auth);
+    mockGoogleFetch();
+
+    await linkGoogle(auth, headers, { accessToken: "ya29.plain-access", refreshToken: "1//plain-refresh" });
+
+    const row = db.account.find((a) => a.providerId === "google");
+    expect(row).toBeDefined();
+    const storedAccess = String(row!.accessToken);
+    const storedRefresh = String(row!.refreshToken);
+    expect(storedAccess).not.toContain("ya29.plain-access");
+    expect(storedRefresh).not.toContain("1//plain-refresh");
+    expect(isTokenCiphertext(storedAccess)).toBe(true);
+    expect(isTokenCiphertext(storedRefresh)).toBe(true);
+    expect(await decryptToken(storedAccess, env)).toEqual({ value: "ya29.plain-access", legacy: false });
+    expect(await decryptToken(storedRefresh, env)).toEqual({ value: "1//plain-refresh", legacy: false });
+  });
+
+  it("updating a linked account's tokens through Better Auth stores fresh ciphertext rather than plaintext", async () => {
+    const { auth, db } = googleAuth();
+    const { headers } = await signedInUser(auth);
+    const { calls } = mockGoogleFetch({
+      access_token: "ya29.refreshed-access",
+      refresh_token: "1//rotated-refresh",
+      expires_in: 3600,
+      token_type: "Bearer",
+    });
+
+    await linkGoogle(auth, headers, { accessToken: "ya29.plain-access", refreshToken: "1//plain-refresh" });
+    const linked = db.account.find((a) => a.providerId === "google")!;
+    const beforeAccess = String(linked.accessToken);
+    const beforeRefresh = String(linked.refreshToken);
+
+    await auth.api.refreshToken({ headers, body: { accountId: linked.id } });
+
+    // The provider received the decrypted original refresh token, not ciphertext.
+    const tokenCall = calls.find((c) => c.url === "https://oauth2.googleapis.com/token");
+    expect(tokenCall?.body).toContain("refresh_token=1%2F%2Fplain-refresh");
+
+    const updated = db.account.find((a) => a.id === linked.id)!;
+    const afterAccess = String(updated.accessToken);
+    const afterRefresh = String(updated.refreshToken);
+    expect(afterAccess).not.toBe(beforeAccess);
+    expect(afterRefresh).not.toBe(beforeRefresh);
+    expect(afterAccess).not.toContain("ya29.refreshed-access");
+    expect(afterRefresh).not.toContain("1//rotated-refresh");
+    expect(isTokenCiphertext(afterAccess)).toBe(true);
+    expect(isTokenCiphertext(afterRefresh)).toBe(true);
+    expect(await decryptToken(afterAccess, env)).toEqual({ value: "ya29.refreshed-access", legacy: false });
+    expect(await decryptToken(afterRefresh, env)).toEqual({ value: "1//rotated-refresh", legacy: false });
+  });
+
+  it("reads a pre-existing plaintext Google account row with YouTube scopes through auth and encrypts its next token update", async () => {
+    const { auth, db } = googleAuth();
+    const { headers, userId } = await signedInUser(auth);
+    const legacyAccess = "ya29.legacy-plain-access";
+    const legacyRefresh = "1//legacy-plain-refresh";
+    db.account.push({
+      id: "legacy-google-account",
+      userId,
+      providerId: "google",
+      accountId: "google-sub-legacy",
+      accessToken: legacyAccess,
+      refreshToken: legacyRefresh,
+      accessTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      refreshTokenExpiresAt: null,
+      scope: ["openid", "email", ...YT_SCOPES].join(","),
+      idToken: null,
+      password: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const { calls } = mockGoogleFetch({
+      access_token: "ya29.updated-access",
+      refresh_token: "1//updated-refresh",
+      expires_in: 3600,
+      token_type: "Bearer",
+    });
+
+    const token = await auth.api.getAccessToken({ headers, body: { accountId: "legacy-google-account" } });
+    expect(token.accessToken).toBe(legacyAccess);
+    expect(token.scopes).toEqual(expect.arrayContaining([...YT_SCOPES]));
+
+    await auth.api.refreshToken({ headers, body: { accountId: "legacy-google-account" } });
+
+    const tokenCall = calls.find((c) => c.url === "https://oauth2.googleapis.com/token");
+    expect(tokenCall?.body).toContain("refresh_token=1%2F%2Flegacy-plain-refresh");
+
+    const updated = db.account.find((a) => a.id === "legacy-google-account")!;
+    const storedAccess = String(updated.accessToken);
+    const storedRefresh = String(updated.refreshToken);
+    expect(storedAccess).not.toContain("ya29.updated-access");
+    expect(storedRefresh).not.toContain("1//updated-refresh");
+    expect(isTokenCiphertext(storedAccess)).toBe(true);
+    expect(isTokenCiphertext(storedRefresh)).toBe(true);
+    expect(await decryptToken(storedAccess, env)).toEqual({ value: "ya29.updated-access", legacy: false });
+    expect(await decryptToken(storedRefresh, env)).toEqual({ value: "1//updated-refresh", legacy: false });
+  });
+
+  it("keeps a legacy plaintext refresh token unchanged when Google's refresh response omits refresh_token, while storing the new access token as ciphertext", async () => {
+    const { auth, db } = googleAuth();
+    const { headers, userId } = await signedInUser(auth);
+    const legacyRefresh = "1//legacy-plain-refresh";
+    db.account.push({
+      id: "legacy-no-rotate",
+      userId,
+      providerId: "google",
+      accountId: "google-sub-legacy",
+      accessToken: "ya29.legacy-plain-access",
+      refreshToken: legacyRefresh,
+      accessTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      refreshTokenExpiresAt: null,
+      scope: ["openid", "email", ...YT_SCOPES].join(","),
+      idToken: null,
+      password: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const { calls } = mockGoogleFetch({ access_token: "ya29.updated-access", expires_in: 3600, token_type: "Bearer" });
+
+    await auth.api.refreshToken({ headers, body: { accountId: "legacy-no-rotate" } });
+
+    const tokenCall = calls.find((c) => c.url === "https://oauth2.googleapis.com/token");
+    expect(tokenCall?.body).toContain("refresh_token=1%2F%2Flegacy-plain-refresh");
+
+    const updated = db.account.find((a) => a.id === "legacy-no-rotate")!;
+    const storedAccess = String(updated.accessToken);
+    expect(storedAccess).not.toContain("ya29.updated-access");
+    expect(isTokenCiphertext(storedAccess)).toBe(true);
+    expect(await decryptToken(storedAccess, env)).toEqual({ value: "ya29.updated-access", legacy: false });
+    // Better Auth re-stores the existing refresh token verbatim when Google does not rotate it (the app-side
+    // token store rewrites legacy plaintext rows as ciphertext on its next read).
+    expect(updated.refreshToken).toBe(legacyRefresh);
+    expect(await decryptToken(String(updated.refreshToken), env)).toEqual({ value: legacyRefresh, legacy: true });
+  });
+
+  it("uses only the server env secret, never NEXT_PUBLIC_*, and keeps email/password sign-in and sessions working", async () => {
+    const publicSecretName = ["NEXT", "PUBLIC", "BETTER_AUTH_SECRET"].join("_");
+    const publicSecret = "public-secret-that-must-never-be-used-for-tokens";
+    const db = emptyDb();
+    const auth = createAuth(memoryAdapter(db), {
+      ...googleEnv,
+      [publicSecretName]: publicSecret,
+    });
+    expect(auth.options.secret).toBe(env.BETTER_AUTH_SECRET);
+    expect(auth.options.secret).not.toBe(publicSecret);
+
+    const { headers, userId } = await signedInUser(auth);
+    mockGoogleFetch();
+    await linkGoogle(auth, headers, { accessToken: "ya29.plain-access", refreshToken: "1//plain-refresh" });
+
+    const row = db.account.find((a) => a.providerId === "google")!;
+    const storedAccess = String(row.accessToken);
+    expect(isTokenCiphertext(storedAccess)).toBe(true);
+    expect(await decryptToken(storedAccess, env)).toEqual({ value: "ya29.plain-access", legacy: false });
+    await expect(decryptToken(storedAccess, { BETTER_AUTH_SECRET: publicSecret })).rejects.toMatchObject({
+      name: "TokenDecryptionError",
+    });
+
+    const session = await auth.api.getSession({ headers });
+    expect(session?.user.id).toBe(userId);
+  });
+
+  it("runs token encryption tests on the in-memory adapter and makes no network calls", async () => {
+    const { auth, db } = googleAuth();
+    const { headers } = await signedInUser(auth);
+    const { calls } = mockGoogleFetch();
+    await linkGoogle(auth, headers, { accessToken: "ya29.plain-access", refreshToken: "1//plain-refresh" });
+
+    // Any request outside the two mocked Google endpoints would have thrown in mockGoogleFetch.
+    for (const call of calls) {
+      expect(["https://www.googleapis.com/oauth2/v3/certs", "https://oauth2.googleapis.com/token"]).toContain(call.url);
+    }
+    const row = db.account.find((a) => a.providerId === "google")!;
+    expect(isTokenCiphertext(String(row.accessToken))).toBe(true);
   });
 });
 
