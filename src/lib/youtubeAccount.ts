@@ -167,7 +167,9 @@ export function mongoTokenStore(db: Db, env: TokenCryptoEnv = process.env): Toke
     let corrupt = false;
     for (const a of docs) {
       const { tokens, legacy, corrupt: rowCorrupt } = await decryptRow(a);
-      if (rowCorrupt) corrupt = true;
+      // Only a corrupt row this store acts on (YouTube-scoped) blocks the read; a corrupt sign-in row is
+      // ignored and can be healed by disconnect + reconnect.
+      if (rowCorrupt && holdsAny(tokens.scope)) corrupt = true;
       if (Object.keys(legacy).length > 0) {
         // User-filtered, so a read can only rewrite the signed-in user's own row. `updatedAt` is left alone
         // so converting storage format never changes which row newest-wins chooses.

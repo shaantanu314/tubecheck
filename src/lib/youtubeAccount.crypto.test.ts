@@ -494,6 +494,31 @@ describe("mongoTokenStore encryption", () => {
     }
   });
 
+  it("a corrupt sign-in-only Google row does not block get or allWithYoutube when a valid YouTube row exists", async () => {
+    const tampered = flipHexByte((await encryptToken("signin-secret", env))!, 0);
+    const corruptSignIn = {
+      _id: ROW_B,
+      userId: USER_A,
+      providerId: "google",
+      accessToken: tampered,
+      refreshToken: await encryptToken("signin-refresh", env),
+      scope: "openid,email,profile",
+      updatedAt: new Date(NOW + 10_000),
+    };
+    const owner = await encryptedDoc({ _id: ROW_A, updatedAt: new Date(NOW) });
+    const fake = fakeDb([corruptSignIn, owner]);
+    const store = mongoTokenStore(fake.db, env);
+    const uid = USER_A.toHexString();
+
+    const chosen = await store.get(uid);
+    expect(chosen).toMatchObject({ rowId: ROW_A.toHexString(), accessToken: "access-a", refreshToken: "refresh-a", scope: FULL_SCOPE });
+    await expect(store.allWithYoutube(uid)).resolves.toMatchObject([{ rowId: ROW_A.toHexString(), accessToken: "access-a" }]);
+    await expect(store.allWithYoutubeReadable!(uid)).resolves.toMatchObject([{ rowId: ROW_A.toHexString() }]);
+    // The corrupt sign-in row is untouched and no legacy rewrite happened.
+    expect(fake.row(ROW_B).accessToken).toBe(tampered);
+    expect(fake.ops).toHaveLength(0);
+  });
+
   it("unit tests for mongoTokenStore use an in-memory fake collection and make no network or database connections", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
       throw new Error("network must not be called");
