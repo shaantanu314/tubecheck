@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { generateKeyPairSync, sign } from "node:crypto";
+import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { ObjectId, type Db } from "mongodb";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -20,13 +20,23 @@ const env = {
 const FULL_SCOPE = `openid,${YT_SCOPES.join(",")}`;
 
 const GOOGLE_KID = "test-google-key";
-const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const googlePublicJwk = {
-  ...(publicKey.export({ format: "jwk" }) as Record<string, unknown>),
-  kid: GOOGLE_KID,
-  alg: "RS256",
-  use: "sig",
-};
+let googleKeys: { privateKey: KeyObject; publicJwk: Record<string, unknown> } | undefined;
+/** Built lazily so skipping this suite (no MONGODB_URI_TEST) never pays for RSA keygen. */
+function getGoogleKeys() {
+  if (!googleKeys) {
+    const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    googleKeys = {
+      privateKey,
+      publicJwk: {
+        ...(publicKey.export({ format: "jwk" }) as Record<string, unknown>),
+        kid: GOOGLE_KID,
+        alg: "RS256",
+        use: "sig",
+      },
+    };
+  }
+  return googleKeys;
+}
 
 const uniq = () => Math.random().toString(36).slice(2, 10);
 const uniqueEmail = () => `u${uniq()}@example.com`;
@@ -45,7 +55,7 @@ function googleIdToken(sub: string, email: string) {
     iat: now,
     exp: now + 3600,
   })}`;
-  return `${input}.${sign("RSA-SHA256", Buffer.from(input), privateKey).toString("base64url")}`;
+  return `${input}.${sign("RSA-SHA256", Buffer.from(input), getGoogleKeys().privateKey).toString("base64url")}`;
 }
 
 type FetchCall = { url: string; body: string | null };
@@ -59,7 +69,7 @@ function fakeGoogleFetch(refreshResponse: Record<string, unknown> = { access_tok
       typeof init?.body === "string" ? init.body : init?.body instanceof URLSearchParams ? init.body.toString() : null;
     calls.push({ url, body });
     if (url === "https://www.googleapis.com/oauth2/v3/certs") {
-      return new Response(JSON.stringify({ keys: [googlePublicJwk] }), {
+      return new Response(JSON.stringify({ keys: [getGoogleKeys().publicJwk] }), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
@@ -245,6 +255,44 @@ describe.skipIf(!process.env.MONGODB_URI_TEST)("mongoTokenStore with Better Auth
     expect(isTokenCiphertext(String(raw?.refreshToken))).toBe(true);
     expect(await decryptToken(String(raw?.refreshToken), env)).toEqual({ value: "1//test-owner-refresh", legacy: false });
     expect((await store.get(userId))?.accessToken).toBe("ya29.test-save-access");
+  });
+
+  it("saveAccess with another user's row id leaves that user's encrypted row and decrypted tokens unchanged", async () => {
+    fakeGoogleFetch();
+    const db = getDb();
+    const auth = createAuth(mongodbAdapter(db), env);
+    const emailA = uniqueEmail();
+    const a = await signedInUser(auth, emailA);
+    const rowA = await linkGoogleRow(db, auth, a.headers, {
+      sub: `owner-a-${uniq()}`,
+      email: emailA,
+      accessToken: "ya29.test-owner-a",
+      refreshToken: "1//test-owner-a",
+      scope: FULL_SCOPE,
+    });
+    const emailB = uniqueEmail();
+    const b = await signedInUser(auth, emailB);
+    await linkGoogleRow(db, auth, b.headers, {
+      sub: `owner-b-${uniq()}`,
+      email: emailB,
+      accessToken: "ya29.test-owner-b",
+      refreshToken: "1//test-owner-b",
+      scope: FULL_SCOPE,
+    });
+    expect(rowA.updatedAt).toBeInstanceOf(Date);
+
+    const store = mongoTokenStore(db, env);
+    await store.saveAccess(b.userId, rowA._id.toHexString(), "ya29.test-hijack", new Date());
+
+    const raw = await db.collection<RawAccount>("account").findOne({ _id: rowA._id });
+    expect(raw?.accessToken).toBe(rowA.accessToken);
+    expect(isTokenCiphertext(String(raw?.accessToken))).toBe(true);
+    expect(raw?.updatedAt).toEqual(rowA.updatedAt);
+    expect(await store.get(a.userId)).toMatchObject({
+      accessToken: "ya29.test-owner-a",
+      refreshToken: "1//test-owner-a",
+    });
+    await expectNoPlaintextTokens(db, ["ya29.test-hijack"]);
   });
 
   it("rewrites a directly inserted legacy plaintext row to ciphertext and refreshes it through a fake fetch without calling Google", async () => {
