@@ -42,7 +42,7 @@ export function createAuth(database: Parameters<typeof betterAuth>[0]["database"
     socialProviders: googleProviderFromEnv(env),
     // "Connect YouTube" links the Google account that owns the channel (with extra scopes) to the signed-in user.
     // It may use a different email than the sign-in one, and it only ever attaches to the signed-in user.
-    account: { accountLinking: { enabled: true, allowDifferentEmails: true, trustedProviders: ["google"] } },
+    account: { encryptOAuthTokens: true, accountLinking: { enabled: true, allowDifferentEmails: true, trustedProviders: ["google"] } },
   });
 }
 
